@@ -265,13 +265,24 @@ class PasswordResetToken(models.Model):
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/auth/login` | `{email,password}` | `{access, refresh}` |
+| POST | `/auth/register` | `{full_name, email, phone, password, shop_name, wilaya_code?, business_type}` | `201 {access, refresh, role, shops:[…]}` (auto-login) |
+| POST | `/auth/login` | `{email,password}` | `{access, refresh, role, shops:[…]}` |
 | POST | `/auth/refresh` | `{refresh}` | `{access}` |
 | POST | `/auth/forgot-password` | `{email}` | `200 {detail}` (always 200, no user enum) |
 | POST | `/auth/reset-password` | `{token,password}` | `200 {detail}` |
 
 `login` uses SimpleJWT's `TokenObtainPairView` with a custom serializer that adds
 `role` and the user's shops to the token payload (handy for the switcher).
+
+**`register`** (what the frontend `/register` page posts) — in one transaction:
+create the `User` (role `seller`, email login, hashed password), create the
+`Shop` (`shop_name`, `wilaya_code`, `status="trial"`) with **initial `modules`
+from `business_type`** (`cod` → `["cod","intake","calls","shipping","finance"]`,
+`retail` → `["inventory","pos"]`, `both` → all), add a `ShopMembership(owner)`,
+seed a trial `Subscription` + a default `Location`, then return **the same shape
+as `/auth/login`** (`{access, refresh, role, shops}`) so the client auto-logs in.
+Validate email uniqueness (`400 {email:[…]}`) and password length (≥8).
+
 Forgot/reset: generate a random token, store its hash + 30-min expiry, email the
 link `{FRONTEND_URL}/reset-password?token=...`.
 

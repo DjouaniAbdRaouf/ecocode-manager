@@ -1,35 +1,58 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import MobileNav from "@/components/MobileNav";
 import NotificationBell from "@/components/NotificationBell";
+import { client } from "@/lib/client";
 import { useStore, useActiveStore, switchStore } from "@/lib/store";
 
 // The store switcher lives here: picking another boutique flips activeStoreId,
 // and every page (which reads useActiveStore) re-renders with that store's data.
 export default function Topbar({ title }) {
+  const router = useRouter();
+
   const { stores } = useStore();
   const active = useActiveStore();
+
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
 
   useEffect(() => {
-    const onClick = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
+    const onClick = (e) => {
+      if (ref.current && !ref.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+
     document.addEventListener("mousedown", onClick);
     return () => document.removeEventListener("mousedown", onClick);
   }, []);
+
+  function handleLogout() {
+    client.auth.logout();
+
+    localStorage.removeItem("codos_token");
+    localStorage.removeItem("codos_refresh");
+    localStorage.removeItem("shop_id");
+
+    router.replace("/login");
+  }
 
   return (
     <header className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-mist bg-paper/90 px-4 py-4 backdrop-blur sm:px-6">
       <div className="flex min-w-0 items-center gap-2">
         <MobileNav />
-        <h1 className="truncate font-display text-lg font-semibold text-ink sm:text-xl">{title}</h1>
+        <h1 className="truncate font-display text-lg font-semibold text-ink sm:text-xl">
+          {title}
+        </h1>
       </div>
 
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
         <span className="hidden rounded-full bg-jade-soft px-3 py-1 text-xs font-medium text-jade sm:inline">
           Plan {active.plan}
         </span>
+
         <NotificationBell />
 
         {/* Store switcher */}
@@ -46,27 +69,51 @@ export default function Topbar({ title }) {
             >
               {active.name[0]}
             </span>
+
             <span className="hidden sm:block">
-              <span className="block text-sm font-semibold leading-none text-ink">{active.name}</span>
-              <span className="mt-0.5 block text-[11px] text-slate2/60">{active.wilaya}</span>
+              <span className="block text-sm font-semibold leading-none text-ink">
+                {active.name}
+              </span>
+              <span className="mt-0.5 block text-[11px] text-slate2/60">
+                {active.wilaya}
+              </span>
             </span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 text-slate2/50">
+
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              className="h-4 w-4 text-slate2/50"
+            >
               <path d="M6 9l6 6 6-6" />
             </svg>
           </button>
 
           {open && (
-            <div className="absolute right-0 z-20 mt-2 w-64 overflow-hidden rounded-xl border border-mist bg-white shadow-card" role="listbox">
-              <p className="px-4 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wide text-slate2/50">Mes boutiques</p>
+            <div
+              className="absolute right-0 z-20 mt-2 w-64 overflow-hidden rounded-xl border border-mist bg-white shadow-card"
+              role="listbox"
+            >
+              <p className="px-4 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wide text-slate2/50">
+                Mes boutiques
+              </p>
+
               {stores.map((s) => {
                 const isActive = s.id === active.id;
+
                 return (
                   <button
                     key={s.id}
                     role="option"
                     aria-selected={isActive}
-                    onClick={() => { switchStore(s.id); setOpen(false); }}
-                    className={`flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-paper ${isActive ? "bg-paper" : ""}`}
+                    onClick={() => {
+                      switchStore(s.id);
+                      setOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-paper ${
+                      isActive ? "bg-paper" : ""
+                    }`}
                   >
                     <span
                       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-display text-xs font-semibold text-white"
@@ -74,27 +121,71 @@ export default function Topbar({ title }) {
                     >
                       {s.name[0]}
                     </span>
+
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium text-ink">{s.name}</span>
-                      <span className="block text-[11px] text-slate2/60">{s.wilaya} · Plan {s.plan}</span>
+                      <span className="block truncate font-medium text-ink">
+                        {s.name}
+                      </span>
+                      <span className="block text-[11px] text-slate2/60">
+                        {s.wilaya} · Plan {s.plan}
+                      </span>
                     </span>
+
                     {isActive && (
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="h-4 w-4 text-jade">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.5"
+                        className="h-4 w-4 text-jade"
+                      >
                         <path d="M20 6L9 17l-5-5" />
                       </svg>
                     )}
                   </button>
                 );
               })}
+
               <div className="border-t border-mist">
                 <Link
                   href="/stores"
                   onClick={() => setOpen(false)}
                   className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-jade hover:bg-paper"
                 >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4"><path d="M12 5v14M5 12h14" /></svg>
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    className="h-4 w-4"
+                  >
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+
                   Gérer les boutiques
                 </Link>
+              </div>
+
+              {/* Logout */}
+              <div className="border-t border-mist">
+                <button
+                  onClick={handleLogout}
+                  className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm font-medium text-red-600 hover:bg-paper"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    className="h-4 w-4"
+                  >
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                    <path d="M16 17l5-5-5-5" />
+                    <path d="M21 12H9" />
+                  </svg>
+
+                  Déconnexion
+                </button>
               </div>
             </div>
           )}

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { login } from "@/lib/api";
+import { client, isMock } from "@/lib/client";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -16,12 +16,14 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
     try {
-      const data = await login(email, password);
+      const data = await client.auth.login(email, password);
       localStorage.setItem("codos_token", data.access);
       router.push("/dashboard");
-    } catch {
-      // Backend not connected yet → allow demo entry
-      router.push("/dashboard");
+    } catch (err) {
+      // In mock mode fall through to the demo dashboard; in live mode surface
+      // the real backend error so the connection is visible.
+      if (isMock) router.push("/dashboard");
+      else setError(err?.message || "Échec de la connexion.");
     } finally {
       setLoading(false);
     }
@@ -55,7 +57,7 @@ export default function LoginPage() {
       </form>
 
       <p className="mt-6 text-center text-sm text-slate2/60">
-        Pas encore de compte ? <span className="font-medium text-ink">Contactez-nous.</span>
+        Pas encore de compte ? <Link href="/register" className="font-medium text-jade hover:underline">Créer un compte</Link>
       </p>
     </div>
   );

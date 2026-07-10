@@ -1,0 +1,329 @@
+openapi: 3.0.3
+info:
+  title: COD Commerce OS — Seller & Operator API
+  version: "1.0.0"
+  description: >
+    API contract for the CODOS dashboard. Base URL is `/api/v1`. Auth is Bearer JWT
+    (SimpleJWT) except where noted. Seller-scoped endpoints resolve the shop from the
+    `X-Shop-Id` header (falling back to the user's first shop). Operator `/op/*`
+    endpoints are staff-only and ignore `X-Shop-Id`.
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Local Django
+tags:
+  - { name: Auth }
+  - { name: Products }
+  - { name: Customers }
+  - { name: Orders }
+  - { name: Calls }
+  - { name: Shipping }
+  - { name: Finance }
+  - { name: Billing }
+  - { name: Intake }
+  - { name: Inventory }
+  - { name: POS }
+  - { name: Notifications }
+  - { name: Operator }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    ShopId:
+      name: X-Shop-Id
+      in: header
+      required: false
+      schema: { type: integer }
+      description: Active shop (multi-tenant). Omit to use the user's first shop.
+    Page: { name: page, in: query, schema: { type: integer } }
+    Search: { name: search, in: query, schema: { type: string } }
+    Ordering: { name: ordering, in: query, schema: { type: string } }
+  schemas:
+    Paginated:
+      type: object
+      properties:
+        count: { type: integer }
+        next: { type: string, nullable: true }
+        previous: { type: string, nullable: true }
+        results: { type: array, items: {} }
+    Error:
+      type: object
+      properties:
+        detail: { type: string }
+    LoginResponse:
+      type: object
+      properties:
+        access: { type: string }
+        refresh: { type: string }
+        role: { type: string, enum: [seller, operator_admin, operator_support] }
+        shops:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              slug: { type: string }
+              brand_color: { type: string }
+              status: { type: string }
+              modules: { type: array, items: { type: string } }
+    Variant:
+      type: object
+      properties:
+        id: { type: integer }
+        sku: { type: string }
+        name: { type: string }
+        attributes: { type: object, additionalProperties: { type: string } }
+        price_override: { type: number, nullable: true }
+        barcode: { type: string }
+        is_active: { type: boolean }
+    Product:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        sku: { type: string }
+        price: { type: number }
+        cost_price: { type: number }
+        stock_qty: { type: integer }
+        image: { type: string, nullable: true }
+        is_active: { type: boolean }
+        has_variants: { type: boolean }
+        hasCallClip: { type: boolean }
+        variants: { type: array, items: { $ref: "#/components/schemas/Variant" } }
+        options:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              values: { type: array, items: { type: string } }
+              position: { type: integer }
+    Customer:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        phone_normalized: { type: string }
+        wilaya_code: { type: integer }
+        commune: { type: string }
+        orders_count: { type: integer }
+        refused_count: { type: integer }
+        last_order_at: { type: string, nullable: true }
+        risky: { type: boolean }
+    OrderList:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        customer: { type: string }
+        phone: { type: string }
+        status: { type: string, enum: [new, to_confirm, confirmed, shipped, delivered, cancelled, returned, unreachable, needs_agent] }
+        total: { type: number }
+        wilaya_code: { type: integer }
+        carrierName: { type: string }
+        created_at: { type: string }
+    Shipment:
+      type: object
+      properties:
+        id: { type: integer }
+        order: { type: string }
+        carrier: { type: string }
+        tracking_number: { type: string }
+        status: { type: string, enum: [created, in_transit, delivered, returned, lost] }
+        cod_amount: { type: number }
+        carrier_fee: { type: number }
+        return_fee: { type: number }
+    CodSummary:
+      type: object
+      properties:
+        collected: { type: number }
+        pending_at_carrier: { type: number }
+        remitted: { type: number }
+        returned_loss: { type: number }
+    Notification:
+      type: object
+      properties:
+        id: { type: integer }
+        category: { type: string, enum: [order, intake, call, shipping, finance, inventory, billing, system] }
+        title: { type: string }
+        body: { type: string }
+        href: { type: string }
+        read: { type: boolean }
+        at: { type: string }
+security:
+  - bearerAuth: []
+paths:
+  /auth/login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Log in (JWT). Rate-limited 10/min.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [email, password], properties: { email: { type: string }, password: { type: string } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/LoginResponse" } } } }
+        "401": { description: Bad credentials, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /auth/register:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Sign up — create User + Shop, return tokens (auto-login)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [full_name, email, password, shop_name]
+              properties:
+                full_name: { type: string }
+                email: { type: string, format: email }
+                phone: { type: string }
+                password: { type: string, minLength: 8 }
+                shop_name: { type: string }
+                wilaya_code: { type: integer, nullable: true }
+                business_type:
+                  type: string
+                  enum: [cod, retail, both]
+                  description: Sets the new shop's initial modules (cod → COD flow, retail → inventory+pos, both → all).
+      responses:
+        "201": { description: Created — returns the same shape as /auth/login, content: { application/json: { schema: { $ref: "#/components/schemas/LoginResponse" } } } }
+        "400": { description: Validation error (e.g. email already registered), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /auth/refresh:
+    post: { tags: [Auth], security: [], summary: Refresh access token, requestBody: { content: { application/json: { schema: { type: object, properties: { refresh: { type: string } } } } } }, responses: { "200": { description: OK } } }
+  /auth/forgot-password:
+    post: { tags: [Auth], security: [], summary: Request reset (always 200), responses: { "200": { description: OK } } }
+  /auth/reset-password:
+    post: { tags: [Auth], security: [], summary: Reset with token, responses: { "200": { description: OK } } }
+  /products/:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get:
+      tags: [Products]
+      summary: List products
+      parameters: [{ $ref: "#/components/parameters/Search" }, { name: is_active, in: query, schema: { type: boolean } }, { $ref: "#/components/parameters/Page" }]
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Paginated" } } } } }
+    post:
+      tags: [Products]
+      summary: Create product
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } } }
+      responses: { "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } } } }
+  /products/{id}:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }, { name: id, in: path, required: true, schema: { type: integer } }]
+    get: { tags: [Products], summary: Get product, responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } } } } }
+    patch: { tags: [Products], summary: Update product, responses: { "200": { description: OK } } }
+    delete: { tags: [Products], summary: Delete product, responses: { "204": { description: No Content } } }
+  /products/{id}/options:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }, { name: id, in: path, required: true, schema: { type: integer } }]
+    patch:
+      tags: [Products]
+      summary: Set options → regenerate the variant matrix (preserves stock)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { options: { type: array, items: { type: object, properties: { name: { type: string }, values: { type: array, items: { type: string } } } } } } } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } } } }
+  /products/import:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    post: { tags: [Products], summary: Bulk import (Sheets/Shopify/CSV rows), responses: { "200": { description: OK } } }
+  /customers/:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get:
+      tags: [Customers]
+      summary: List customers (read-only)
+      parameters: [{ $ref: "#/components/parameters/Search" }, { $ref: "#/components/parameters/Page" }]
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Paginated" } } } } }
+  /orders/:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get:
+      tags: [Orders]
+      summary: List orders
+      parameters:
+        - { $ref: "#/components/parameters/Search" }
+        - { $ref: "#/components/parameters/Ordering" }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: carrier, in: query, schema: { type: integer } }
+        - { $ref: "#/components/parameters/Page" }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Paginated" } } } } }
+    post: { tags: [Orders], summary: Create order, responses: { "201": { description: Created } } }
+  /orders/{id}:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }, { name: id, in: path, required: true, schema: { type: integer } }]
+    get: { tags: [Orders], summary: Order detail (with items), responses: { "200": { description: OK } } }
+    patch: { tags: [Orders], summary: Update order, responses: { "200": { description: OK } } }
+  /orders/{id}/confirm-call:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }, { name: id, in: path, required: true, schema: { type: integer } }]
+    post: { tags: [Orders], summary: Trigger IVR confirmation call, responses: { "200": { description: OK } } }
+  /orders/{id}/ship:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }, { name: id, in: path, required: true, schema: { type: integer } }]
+    post: { tags: [Orders], summary: Create shipment, set status shipped, responses: { "200": { description: OK } } }
+  /carriers/:
+    get: { tags: [Shipping], summary: Global carrier list (read-only), responses: { "200": { description: OK } } }
+  /shipments/:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [Shipping], summary: List shipments, responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Paginated" } } } } } }
+    post: { tags: [Shipping], summary: Create shipment, responses: { "201": { description: Created } } }
+  /finance/cod:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [Finance], summary: COD panel totals, responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/CodSummary" } } } } } }
+  /finance/cod-entries/:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [Finance], summary: COD entries (one per shipment), responses: { "200": { description: OK } } }
+  /finance/remittances/:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [Finance], summary: Carrier remittances, responses: { "200": { description: OK } } }
+    post: { tags: [Finance], summary: Record a payout (reconcile a carrier's collected COD), responses: { "201": { description: Created } } }
+  /plans/:
+    get: { tags: [Billing], security: [], summary: Public plan list, responses: { "200": { description: OK } } }
+  /subscription:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [Billing], summary: Active subscription, responses: { "200": { description: OK } } }
+  /usage:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [Billing], summary: Current-month usage, responses: { "200": { description: OK } } }
+  /intake/sources/:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [Intake], summary: List intake sources, responses: { "200": { description: OK } } }
+    post: { tags: [Intake], summary: Create source, responses: { "201": { description: Created } } }
+  /intake/sources/{id}/regenerate-secret:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }, { name: id, in: path, required: true, schema: { type: integer } }]
+    post: { tags: [Intake], summary: Rotate secret key, responses: { "200": { description: OK } } }
+  /intake/review/:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [Intake], summary: Unresolved review items, responses: { "200": { description: OK } } }
+  /intake/review/{id}/fix:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }, { name: id, in: path, required: true, schema: { type: integer } }]
+    post: { tags: [Intake], summary: Fix a review item → create order, responses: { "200": { description: OK } } }
+  /inventory/stock:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [Inventory], summary: Stock rows (variant × location), responses: { "200": { description: OK } } }
+  /inventory/movements:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [Inventory], summary: Movement ledger, responses: { "200": { description: OK } } }
+  /inventory/purchase-orders:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [Inventory], summary: Purchase orders, responses: { "200": { description: OK } } }
+    post: { tags: [Inventory], summary: Create purchase order, responses: { "201": { description: Created } } }
+  /pos/sales:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [POS], summary: List sales, responses: { "200": { description: OK } } }
+    post: { tags: [POS], summary: Record a direct sale (decrements stock), responses: { "201": { description: Created } } }
+  /notifications:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get:
+      tags: [Notifications]
+      summary: Notification feed
+      parameters: [{ name: category, in: query, schema: { type: string } }, { name: unread, in: query, schema: { type: boolean } }]
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Notification" } } } } } }
+  /notifications/read-all:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    post: { tags: [Notifications], summary: Mark all read, responses: { "200": { description: OK } } }
+  /notifications/preferences:
+    parameters: [{ $ref: "#/components/parameters/ShopId" }]
+    get: { tags: [Notifications], summary: Get channels + category prefs, responses: { "200": { description: OK } } }
+    patch: { tags: [Notifications], summary: Update prefs, responses: { "200": { description: OK } } }
+  /op/shops/:
+    get: { tags: [Operator], summary: All shops (staff), responses: { "200": { description: OK } } }
+  /op/plans/:
+    get: { tags: [Operator], summary: Plans (staff), responses: { "200": { description: OK } } }
+  /op/payments/:
+    get: { tags: [Operator], summary: Payments (staff, read-only), responses: { "200": { description: OK } } }
+  /op/metrics:
+    get: { tags: [Operator], summary: MRR + active shops, responses: { "200": { description: OK } } }

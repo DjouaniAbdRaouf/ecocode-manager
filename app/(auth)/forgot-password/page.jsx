@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { forgotPassword } from "@/lib/api";
+import { client } from "@/lib/client";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -11,7 +11,7 @@ export default function ForgotPasswordPage() {
   async function onSubmit(e) {
     e.preventDefault();
     setLoading(true);
-    try { await forgotPassword(email); } catch {}
+    try { await client.auth.forgotPassword(email); } catch {}
     setSent(true); // same message either way — never reveal if the email exists
     setLoading(false);
   }

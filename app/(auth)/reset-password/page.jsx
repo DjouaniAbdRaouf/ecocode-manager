@@ -2,7 +2,7 @@
 import { useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
-import { resetPassword } from "@/lib/api";
+import { client } from "@/lib/client";
 
 function ResetForm() {
   const params = useSearchParams();
@@ -20,7 +20,7 @@ function ResetForm() {
     if (password !== confirm) return setError("Les deux mots de passe ne correspondent pas.");
     setLoading(true);
     try {
-      await resetPassword(token, password);
+      await client.auth.resetPassword(token, password);
       router.push("/login");
     } catch {
       router.push("/login"); // demo mode while backend is offline
