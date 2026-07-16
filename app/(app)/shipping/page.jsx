@@ -5,6 +5,8 @@ import StatCard from "@/components/StatCard";
 import Modal from "@/components/Modal";
 import Loading from "@/components/Loading";
 import ErrorState from "@/components/ErrorState";
+import Pagination from "@/components/Pagination";
+import SortHeader from "@/components/SortHeader";
 import { client } from "@/lib/client";
 import { fmtDA } from "@/lib/format";
 import { SHIPMENT_META } from "@/lib/shipping";
@@ -27,11 +29,16 @@ const NEXT = {
   delivered: [], returned: [], lost: [],
 };
 
+const PAGE_SIZE = 20;
+
 export default function ShippingPage() {
   const [shipments, setShipments] = useState([]);
+  const [count, setCount] = useState(0);
+  const [stats, setStats] = useState({ in_transit: 0, delivered: 0, returned_lost: 0, cod_in_transit: 0 });
   const [orders, setOrders] = useState([]);
   const [carriers, setCarriers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [listLoading, setListLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
 
   const [track, setTrack] = useState(null);     // shipment id being tracked
@@ -40,33 +47,84 @@ export default function ShippingPage() {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(null); // shipment id being polled
 
-  async function loadAll() {
-    setLoading(true);
-    setLoadError("");
+  // Table filters + pagination + sort (all server-side; KPI cards come from a
+  // dedicated shop-wide stats endpoint so they stay accurate across pages).
+  const [q, setQ] = useState("");
+  const [fStatus, setFStatus] = useState("all");
+  const [fCarrier, setFCarrier] = useState("all");
+  const [page, setPage] = useState(1);
+  const [sort, setSort] = useState("-created_at");
+  const [exporting, setExporting] = useState(false);
+
+  const params = () => ({
+    page,
+    ordering: sort || undefined,
+    search: q || undefined,
+    status: fStatus !== "all" ? fStatus : undefined,
+    carrier: fCarrier !== "all" ? fCarrier : undefined,
+  });
+
+  async function loadRefs() {
     try {
-      const [shipRes, ordersRes, carriersRes] = await Promise.all([
-        client.shipping.shipments(),
-        client.orders.list(),
+      const [ordersRes, carriersRes] = await Promise.all([
+        client.orders.list({ status: "confirmed" }),
         client.shipping.carriers(),
       ]);
-      setShipments(shipRes.results ?? shipRes);
       setOrders(ordersRes.results ?? ordersRes);
       setCarriers(carriersRes.results ?? carriersRes);
     } catch (e) {
+      setLoadError(e?.message || "Impossible de charger les données.");
+    }
+  }
+
+  async function loadStats() {
+    try { setStats(await client.shipping.shipmentStats()); } catch { /* keep last */ }
+  }
+
+  async function loadShipments() {
+    setListLoading(true);
+    setLoadError("");
+    try {
+      const res = await client.shipping.shipments(params());
+      setShipments(res.results ?? res);
+      setCount(res.count ?? (res.results ?? res).length);
+    } catch (e) {
       setLoadError(e?.message || "Impossible de charger les expéditions.");
     } finally {
+      setListLoading(false);
       setLoading(false);
     }
   }
 
-  useEffect(() => { loadAll(); }, []);
+  async function loadAll() { await Promise.all([loadRefs(), loadStats(), loadShipments()]); }
+
+  useEffect(() => { loadRefs(); loadStats(); }, []);
+  useEffect(() => {
+    const t = setTimeout(loadShipments, q ? 300 : 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, fStatus, fCarrier, page, sort]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { setPage(1); }, [q, fStatus, fCarrier, sort]);
 
   const toShip = orders.filter((o) => o.status === "confirmed");
-  const active = shipments.filter((s) => ["created", "in_transit"].includes(s.status));
-  const codInTransit = active.reduce((a, s) => a + Number(s.cod_amount || 0), 0);
-  const delivered = shipments.filter((s) => s.status === "delivered").length;
-  const returned = shipments.filter((s) => ["returned", "lost"].includes(s.status)).length;
   const current = shipments.find((s) => s.id === track);
+
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      await client.shipping.exportShipments({
+        ordering: sort || undefined,
+        search: q || undefined,
+        status: fStatus !== "all" ? fStatus : undefined,
+        carrier: fCarrier !== "all" ? fCarrier : undefined,
+      });
+    } catch (e) {
+      alert(e?.message || "Export impossible.");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   function openShip(order) {
     setShipFor(order);
@@ -142,10 +200,10 @@ export default function ShippingPage() {
       <main className="space-y-6 p-6">
         {/* KPIs */}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="En transit" value={active.length} tone="ink" sub="colis en cours" />
-          <StatCard label="Livrées" value={delivered} tone="jade" sub="COD encaissé" />
-          <StatCard label="Retournées / perdues" value={returned} tone="brick" sub="frais de retour" />
-          <StatCard label="COD en transit" value={fmtDA(codInTransit)} tone="amber" sub="chez les transporteurs" />
+          <StatCard label="En transit" value={stats.in_transit} tone="ink" sub="colis en cours" />
+          <StatCard label="Livrées" value={stats.delivered} tone="jade" sub="COD encaissé" />
+          <StatCard label="Retournées / perdues" value={stats.returned_lost} tone="brick" sub="frais de retour" />
+          <StatCard label="COD en transit" value={fmtDA(stats.cod_in_transit)} tone="amber" sub="chez les transporteurs" />
         </div>
 
         {/* Ready to ship */}
@@ -172,18 +230,42 @@ export default function ShippingPage() {
         )}
 
         {/* Shipments */}
-        <section className="card overflow-x-auto">
-          <div className="border-b border-mist px-5 py-4">
-            <h2 className="font-display text-base font-semibold text-ink">Expéditions</h2>
+        <section className="card">
+          <div className="flex flex-wrap items-end gap-3 border-b border-mist px-5 py-4">
+            <div className="mr-auto">
+              <h2 className="font-display text-base font-semibold text-ink">Expéditions</h2>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate2/60">Recherche</label>
+              <input className="input w-48" placeholder="Commande, client, suivi…" value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate2/60">Statut</label>
+              <select className="input w-40" value={fStatus} onChange={(e) => setFStatus(e.target.value)}>
+                <option value="all">Tous</option>
+                {Object.entries(SHIPMENT_META).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate2/60">Transporteur</label>
+              <select className="input w-40" value={fCarrier} onChange={(e) => setFCarrier(e.target.value)}>
+                <option value="all">Tous</option>
+                {carriers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <button className="btn-ghost" onClick={exportCsv} disabled={exporting || count === 0}>
+              {exporting ? "Export…" : "⭳ Exporter CSV"}
+            </button>
           </div>
+          <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-sm">
             <thead>
               <tr className="border-b border-mist text-left text-xs uppercase tracking-wide text-slate2/50">
-                <th className="px-5 py-3 font-medium">Commande</th>
+                <SortHeader field="created_at" sort={sort} onSort={setSort} className="px-5">Commande</SortHeader>
                 <th className="px-3 py-3 font-medium">Transporteur</th>
                 <th className="px-3 py-3 font-medium">Suivi</th>
-                <th className="px-3 py-3 font-medium">COD</th>
-                <th className="px-3 py-3 font-medium">Statut</th>
+                <SortHeader field="cod_amount" sort={sort} onSort={setSort}>COD</SortHeader>
+                <SortHeader field="status" sort={sort} onSort={setSort}>Statut</SortHeader>
                 <th className="px-5 py-3 text-right font-medium">Action</th>
               </tr>
             </thead>
@@ -217,10 +299,18 @@ export default function ShippingPage() {
                 </tr>
               ))}
               {shipments.length === 0 && (
-                <tr><td colSpan={6} className="px-5 py-12 text-center text-sm text-slate2/50">Aucune expédition pour l&rsquo;instant.</td></tr>
+                <tr><td colSpan={6} className="px-5 py-12 text-center text-sm text-slate2/50">
+                  {listLoading ? "Chargement…" : (count === 0 && fStatus === "all" && fCarrier === "all" && !q ? "Aucune expédition pour l’instant." : "Aucune expédition ne correspond à ces filtres.")}
+                </td></tr>
               )}
             </tbody>
           </table>
+          </div>
+          {count > 0 && (
+            <div className="border-t border-mist px-5 py-3">
+              <Pagination page={page} count={count} pageSize={PAGE_SIZE} onPage={setPage} />
+            </div>
+          )}
         </section>
       </main>
 

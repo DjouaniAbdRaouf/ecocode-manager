@@ -4,6 +4,7 @@ import Topbar from "@/components/Topbar";
 import StatusBadge from "@/components/StatusBadge";
 import Modal from "@/components/Modal";
 import Pagination from "@/components/Pagination";
+import SortHeader from "@/components/SortHeader";
 import { STATUS } from "@/lib/status";
 import { client } from "@/lib/client";
 import { fmtDA } from "@/lib/format";
@@ -34,6 +35,7 @@ export default function OrdersPage() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [page, setPage] = useState(1);
+  const [sort, setSort] = useState("-created_at");
 
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyForm());
@@ -44,6 +46,7 @@ export default function OrdersPage() {
   // so filters cover every order, not just the current page).
   const params = () => ({
     page,
+    ordering: sort || undefined,
     search: q || undefined,
     status: status !== "all" ? status : undefined,
     carrier: carrier !== "all" ? carrier : undefined,
@@ -90,7 +93,7 @@ export default function OrdersPage() {
     const t = setTimeout(loadOrders, q ? 300 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, status, carrier, from, to, page]);
+  }, [q, status, carrier, from, to, page, sort]);
   // Any filter change resets to page 1.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { setPage(1); }, [q, status, carrier, from, to]);
@@ -221,13 +224,13 @@ export default function OrdersPage() {
           <table className="w-full min-w-[820px] text-sm">
             <thead>
               <tr className="border-b border-mist text-left text-xs uppercase tracking-wide text-slate2/50">
-                <th className="px-5 py-3 font-medium">Commande</th>
+                <SortHeader field="created_at" sort={sort} onSort={setSort} className="px-5">Commande</SortHeader>
                 <th className="px-3 py-3 font-medium">Client</th>
                 <th className="px-3 py-3 font-medium">Produit</th>
                 <th className="px-3 py-3 font-medium">Wilaya</th>
-                <th className="px-3 py-3 font-medium">Total</th>
+                <SortHeader field="total" sort={sort} onSort={setSort}>Total</SortHeader>
                 <th className="px-3 py-3 font-medium">Transporteur</th>
-                <th className="px-5 py-3 text-right font-medium">Statut</th>
+                <SortHeader field="status" sort={sort} onSort={setSort} align="right" className="px-5">Statut</SortHeader>
               </tr>
             </thead>
             <tbody>

@@ -4,6 +4,7 @@ import Topbar from "@/components/Topbar";
 import Loading from "@/components/Loading";
 import ErrorState from "@/components/ErrorState";
 import Pagination from "@/components/Pagination";
+import SortHeader from "@/components/SortHeader";
 import { client } from "@/lib/client";
 
 const PAGE_SIZE = 20;
@@ -20,12 +21,13 @@ export default function CustomersPage() {
   const [q, setQ] = useState("");
   const [wilaya, setWilaya] = useState("all");
   const [page, setPage] = useState(1);
+  const [sort, setSort] = useState("-last_order_at");
 
   const params = () => ({
     page,
     search: q || undefined,
     wilaya_code: wilaya !== "all" ? wilaya : undefined,
-    ordering: "-last_order_at",
+    ordering: sort || undefined,
   });
 
   async function loadRefs() {
@@ -57,7 +59,7 @@ export default function CustomersPage() {
     const t = setTimeout(loadCustomers, q ? 300 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, wilaya, page]);
+  }, [q, wilaya, page, sort]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { setPage(1); }, [q, wilaya]);
 
@@ -125,12 +127,12 @@ export default function CustomersPage() {
           <table className="w-full min-w-[640px] text-sm">
             <thead>
               <tr className="border-b border-mist text-left text-xs uppercase tracking-wide text-slate2/50">
-                <th className="px-5 py-3 font-medium">Client</th>
+                <SortHeader field="name" sort={sort} onSort={setSort} className="px-5">Client</SortHeader>
                 <th className="px-3 py-3 font-medium">Téléphone</th>
                 <th className="px-3 py-3 font-medium">Wilaya</th>
-                <th className="px-3 py-3 font-medium">Commandes</th>
-                <th className="px-3 py-3 font-medium">Refus</th>
-                <th className="px-5 py-3 text-right font-medium">Dernière commande</th>
+                <SortHeader field="orders_count" sort={sort} onSort={setSort}>Commandes</SortHeader>
+                <SortHeader field="refused_count" sort={sort} onSort={setSort}>Refus</SortHeader>
+                <SortHeader field="last_order_at" sort={sort} onSort={setSort} align="right" className="px-5">Dernière commande</SortHeader>
               </tr>
             </thead>
             <tbody>
