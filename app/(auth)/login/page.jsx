@@ -3,6 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { client, isMock } from "@/lib/client";
+import { setSession } from "@/lib/session";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -18,7 +19,10 @@ export default function LoginPage() {
     try {
       const data = await client.auth.login(email, password);
       localStorage.setItem("codos_token", data.access);
-      router.push("/dashboard");
+      setSession({ role: data.role, shops: data.shops });
+      // Operators land in the CODOS panel; sellers in their shop dashboard.
+      const isOperator = data.role === "operator_admin" || data.role === "operator_support";
+      router.push(isOperator ? "/codos/overview" : "/dashboard");
     } catch (err) {
       // In mock mode fall through to the demo dashboard; in live mode surface
       // the real backend error so the connection is visible.

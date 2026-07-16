@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { navForModules } from "@/lib/nav";
-import { useActiveStore } from "@/lib/store";
+import { useActiveShop } from "@/lib/session";
 
 // Mobile-only navigation: a hamburger that opens the sidebar as a slide-in
 // drawer. The overlay is PORTALED to document.body — the Topbar has
@@ -12,7 +12,7 @@ import { useActiveStore } from "@/lib/store";
 // for fixed children, which would otherwise trap the drawer inside the header.
 export default function MobileNav() {
   const path = usePathname();
-  const NAV = navForModules(useActiveStore().modules);
+  const NAV = navForModules(useActiveShop()?.modules);
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
 

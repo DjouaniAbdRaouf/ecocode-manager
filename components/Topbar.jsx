@@ -5,15 +5,19 @@ import { useRouter } from "next/navigation";
 import MobileNav from "@/components/MobileNav";
 import NotificationBell from "@/components/NotificationBell";
 import { client } from "@/lib/client";
-import { useStore, useActiveStore, switchStore } from "@/lib/store";
+import { useShops, useActiveShop, switchShop, clearSession } from "@/lib/session";
 
-// The store switcher lives here: picking another boutique flips activeStoreId,
-// and every page (which reads useActiveStore) re-renders with that store's data.
+// Neutral placeholder while the session hydrates (hard refresh) or when logged out,
+// so the header never reads properties off a null active shop.
+const PLACEHOLDER = { id: null, name: "—", brandColor: "#94a3b8", wilaya: "", plan: "" };
+
+// The store switcher lives here: picking another boutique flips the active shop
+// in the live session (and the X-Shop-Id header), so live pages refetch for it.
 export default function Topbar({ title }) {
   const router = useRouter();
 
-  const { stores } = useStore();
-  const active = useActiveStore();
+  const stores = useShops();
+  const active = useActiveShop() || PLACEHOLDER;
 
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -31,11 +35,7 @@ export default function Topbar({ title }) {
 
   function handleLogout() {
     client.auth.logout();
-
-    localStorage.removeItem("codos_token");
-    localStorage.removeItem("codos_refresh");
-    localStorage.removeItem("shop_id");
-
+    clearSession();
     router.replace("/login");
   }
 
@@ -49,9 +49,11 @@ export default function Topbar({ title }) {
       </div>
 
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-        <span className="hidden rounded-full bg-jade-soft px-3 py-1 text-xs font-medium text-jade sm:inline">
-          Plan {active.plan}
-        </span>
+        {active.plan && (
+          <span className="hidden rounded-full bg-jade-soft px-3 py-1 text-xs font-medium text-jade sm:inline">
+            Plan {active.plan}
+          </span>
+        )}
 
         <NotificationBell />
 
@@ -108,7 +110,7 @@ export default function Topbar({ title }) {
                     role="option"
                     aria-selected={isActive}
                     onClick={() => {
-                      switchStore(s.id);
+                      switchShop(s.id);
                       setOpen(false);
                     }}
                     className={`flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-paper ${

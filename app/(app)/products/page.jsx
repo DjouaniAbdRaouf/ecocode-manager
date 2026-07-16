@@ -1,17 +1,28 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Topbar from "@/components/Topbar";
 import Modal from "@/components/Modal";
 import RecordClip from "@/components/RecordClip";
-import { useActiveStore, addProduct, updateProduct, toggleProduct, setProductClip, clearProductClip, updateVariant, setProductOptions, importProducts, fmtDA } from "@/lib/store";
+import Loading from "@/components/Loading";
+import ErrorState from "@/components/ErrorState";
+import { client } from "@/lib/client";
+import { fmtDA } from "@/lib/format";
 import { VARIANT_PRESETS, optionsFromVariants, buildVariants } from "@/lib/inventory";
 
 const EMPTY = { name: "", sku: "", price: "", cost: "", stock: "", active: true, image: null };
 
+// Read helpers tolerate both live (backend serializer) and mock field names,
+// so the page renders correctly whichever data source is active.
+const pStock = (p) => p.stock_qty ?? p.stock ?? 0;
+const pActive = (p) => p.is_active ?? p.active ?? true;
+const pCost = (p) => p.cost_price ?? p.cost ?? 0;
+const pClip = (p) => p.hasCallClip ?? p.clip ?? false;
+
 export default function ProductsPage() {
-  const store = useActiveStore();
-  const { products } = store;
-  const hasInventory = (store.modules || []).includes("inventory");
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+
   const [variantsFor, setVariantsFor] = useState(null);
   const [importOpen, setImportOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
@@ -19,6 +30,21 @@ export default function ProductsPage() {
   const [form, setForm] = useState(EMPTY);
   const [recording, setRecording] = useState(null); // product whose clip we're recording
   const [err, setErr] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const res = await client.products.list();
+      setProducts(res.results ?? res);
+    } catch (e) {
+      setLoadError(e?.message || "Impossible de charger les produits.");
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => { load(); }, []);
 
   function openNew() {
     setEditing(null);
@@ -28,7 +54,7 @@ export default function ProductsPage() {
   }
   function openEdit(p) {
     setEditing(p);
-    setForm({ name: p.name, sku: p.sku, price: p.price, cost: p.cost ?? "", stock: p.stock, active: p.active, image: p.image ?? null });
+    setForm({ name: p.name, sku: p.sku, price: p.price, cost: pCost(p), stock: pStock(p), active: pActive(p), image: p.image ?? null });
     setErr("");
     setFormOpen(true);
   }
@@ -41,7 +67,14 @@ export default function ProductsPage() {
     reader.readAsDataURL(file);
   }
 
-  function submit(e) {
+  // Surface a DRF error body ({ field: ["msg"] }) or a plain message.
+  const apiMessage = (e, fallback) => {
+    const body = e?.body;
+    const first = body && typeof body === "object" ? Object.values(body)[0]?.[0] : null;
+    return first || e?.message || fallback;
+  };
+
+  async function submit(e) {
     e.preventDefault();
     if (!form.name.trim() || !form.sku.trim()) {
       setErr("Le nom et le SKU sont obligatoires.");
@@ -54,23 +87,82 @@ export default function ProductsPage() {
       setErr("Ce SKU existe déjà — il doit être unique dans la boutique.");
       return;
     }
-    if (editing) {
-      updateProduct(editing.id, {
-        name: form.name.trim(),
-        sku: form.sku.trim(),
-        price: Number(form.price) || 0,
-        cost: Number(form.cost) || 0,
-        stock: Number(form.stock) || 0,
-        active: form.active,
-        image: form.image ?? null,
-      });
-    } else {
-      addProduct(form);
+    // Map form → backend field names (image is an ImageField needing multipart,
+    // so it's not sent here; it stays a local preview only).
+    const payload = {
+      name: form.name.trim(),
+      sku: form.sku.trim(),
+      price: Number(form.price) || 0,
+      cost_price: Number(form.cost) || 0,
+      stock_qty: Number(form.stock) || 0,
+      is_active: form.active,
+    };
+    setErr("");
+    setSaving(true);
+    try {
+      if (editing) await client.products.update(editing.id, payload);
+      else await client.products.create(payload);
+      setFormOpen(false);
+      await load();
+    } catch (e) {
+      setErr(apiMessage(e, "Impossible d'enregistrer le produit."));
+    } finally {
+      setSaving(false);
     }
-    setFormOpen(false);
+  }
+
+  async function toggle(p) {
+    try {
+      await client.products.update(p.id, { is_active: !pActive(p) });
+      await load();
+    } catch (e) {
+      setLoadError(apiMessage(e, "Impossible de changer l'état du produit."));
+    }
+  }
+
+  async function remove(p) {
+    if (!window.confirm(`Supprimer « ${p.name} » ? Cette action est définitive.`)) return;
+    try {
+      await client.products.remove(p.id);
+      await load();
+    } catch (e) {
+      setLoadError(apiMessage(e, "Impossible de supprimer le produit."));
+    }
+  }
+
+  async function saveClip(productId, blob) {
+    try {
+      await client.products.uploadCallConfig(productId, blob);
+      setRecording(null);
+      await load();
+    } catch (e) {
+      // Bubbled up inside the RecordClip modal via alert — call-config endpoint
+      // may not be enabled yet on the backend.
+      alert(apiMessage(e, "Impossible d'enregistrer le clip IVR."));
+    }
   }
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  if (loading) {
+    return (
+      <div>
+        <Topbar title="Produits" />
+        <main><Loading label="Chargement des produits…" /></main>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div>
+        <Topbar title="Produits" />
+        <main>
+          <ErrorState title="Impossible de charger les produits" message={loadError} onRetry={load} />
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -118,66 +210,73 @@ export default function ProductsPage() {
                   <td className="px-3 py-3.5 text-slate2/60">{p.sku}</td>
                   <td className="px-3 py-3.5 font-medium">{fmtDA(p.price)}</td>
                   <td className="px-3 py-3.5">
-                    <span className={p.stock === 0 ? "font-medium text-brick" : ""}>{p.stock}</span>
+                    <span className={pStock(p) === 0 ? "font-medium text-brick" : ""}>{pStock(p)}</span>
                   </td>
                   <td className="px-3 py-3.5">
-                    {p.clip ? (
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-jade-soft px-2.5 py-1 text-xs font-medium text-jade">
-                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3zM19 10v2a7 7 0 01-14 0v-2M12 19v4"/></svg>
-                          Clip produit
-                        </span>
-                        {p.clipUrl && <audio controls src={p.clipUrl} className="h-8 w-40" />}
-                      </div>
+                    {pClip(p) ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-jade-soft px-2.5 py-1 text-xs font-medium text-jade">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3zM19 10v2a7 7 0 01-14 0v-2M12 19v4"/></svg>
+                        Clip produit
+                      </span>
                     ) : (
                       <span className="rounded-full bg-mist px-2.5 py-1 text-xs text-slate2/60">Message boutique</span>
                     )}
                   </td>
                   <td className="px-3 py-3.5">
                     <button
-                      onClick={() => toggleProduct(p.id)}
+                      onClick={() => toggle(p)}
                       className={
-                        p.active
+                        pActive(p)
                           ? "rounded-full bg-jade-soft px-2.5 py-1 text-xs font-medium text-jade"
                           : "rounded-full bg-mist px-2.5 py-1 text-xs text-slate2/60"
                       }
                       title="Cliquer pour changer l'état"
                     >
-                      {p.active ? "Actif" : "Inactif"}
+                      {pActive(p) ? "Actif" : "Inactif"}
                     </button>
                   </td>
                   <td className="px-5 py-3.5">
                     <div className="flex items-center justify-end gap-2">
                       <button onClick={() => setRecording(p)} className="text-xs font-medium text-jade hover:underline">
-                        {p.clip ? "Réenregistrer IVR" : "Enregistrer IVR"}
+                        {pClip(p) ? "Réenregistrer IVR" : "Enregistrer IVR"}
                       </button>
-                      {p.clip && (
-                        <button onClick={() => clearProductClip(p.id)} className="text-xs text-slate2/50 hover:text-brick">
-                          Retirer
-                        </button>
-                      )}
-                      {hasInventory && (
-                        <button onClick={() => setVariantsFor(p)} className="text-xs text-slate2/60 hover:text-ink">
-                          Variantes{p.variants?.length > 1 ? ` (${p.variants.length})` : ""}
-                        </button>
-                      )}
+                      <button onClick={() => setVariantsFor(p)} className="text-xs text-slate2/60 hover:text-ink">
+                        Variantes{(p.variants?.length || 0) > 1 ? ` (${p.variants.length})` : ""}
+                      </button>
                       <button onClick={() => openEdit(p)} className="text-xs text-slate2/60 hover:text-ink">
                         Modifier
+                      </button>
+                      <button onClick={() => remove(p)} className="text-xs text-slate2/50 hover:text-brick">
+                        Supprimer
                       </button>
                     </div>
                   </td>
                 </tr>
               ))}
+              {products.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-5 py-12 text-center text-sm text-slate2/50">
+                    Aucun produit pour le moment. Ajoutez votre premier produit ou importez un catalogue.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
       </main>
 
       {/* Variants (inventory module) */}
-      {variantsFor && <VariantsModal key={variantsFor.id} product={products.find((p) => p.id === variantsFor.id)} onClose={() => setVariantsFor(null)} />}
+      {variantsFor && (
+        <VariantsModal
+          key={variantsFor.id}
+          product={products.find((p) => p.id === variantsFor.id)}
+          onDone={load}
+          onClose={() => setVariantsFor(null)}
+        />
+      )}
 
       {/* Import products */}
-      <ImportModal open={importOpen} onClose={() => setImportOpen(false)} />
+      <ImportModal open={importOpen} onClose={() => setImportOpen(false)} onDone={load} />
 
       {/* Add / edit product */}
       <Modal
@@ -191,7 +290,7 @@ export default function ProductsPage() {
             <label className="mb-1 block text-xs font-medium text-slate2/60">Nom du produit</label>
             <input className="input" value={form.name} onChange={set("name")} placeholder="T-shirt Nike vert" autoFocus />
           </div>
-          {/* Optional product image */}
+          {/* Optional product image (local preview — persistence needs a multipart upload endpoint) */}
           <div className="flex items-center gap-3">
             {form.image ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -241,8 +340,8 @@ export default function ProductsPage() {
           </div>
           {err && <p className="text-xs text-brick">{err}</p>}
           <div className="flex justify-end gap-2 border-t border-mist pt-4">
-            <button type="button" className="btn-ghost" onClick={() => setFormOpen(false)}>Annuler</button>
-            <button type="submit" className="btn-primary">{editing ? "Enregistrer" : "Ajouter le produit"}</button>
+            <button type="button" className="btn-ghost" onClick={() => setFormOpen(false)} disabled={saving}>Annuler</button>
+            <button type="submit" className="btn-primary" disabled={saving}>{saving ? "Enregistrement…" : editing ? "Enregistrer" : "Ajouter le produit"}</button>
           </div>
         </form>
       </Modal>
@@ -257,12 +356,9 @@ export default function ProductsPage() {
         {recording && (
           <RecordClip
             product={recording}
-            existingUrl={recording.clipUrl}
+            existingUrl={null}
             onClose={() => setRecording(null)}
-            onSave={(clipUrl) => {
-              setProductClip(recording.id, clipUrl);
-              setRecording(null);
-            }}
+            onSave={(clipUrl, blob) => saveClip(recording.id, blob)}
           />
         )}
       </Modal>
@@ -293,7 +389,7 @@ function parseCsv(text) {
   return rows.filter((r) => r.name);
 }
 
-function ImportModal({ open, onClose }) {
+function ImportModal({ open, onClose, onDone }) {
   const [src, setSrc] = useState("csv");
   const [csv, setCsv] = useState("");
   const [sheet, setSheet] = useState("");
@@ -301,19 +397,31 @@ function ImportModal({ open, onClose }) {
   const [rows, setRows] = useState([]);      // preview
   const [picked, setPicked] = useState({});  // index -> bool
   const [done, setDone] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   function preview(list) {
     setRows(list);
     setPicked(Object.fromEntries(list.map((_, i) => [i, true])));
     setDone(0);
+    setError("");
   }
   const chosen = rows.filter((_, i) => picked[i]);
 
-  function doImport() {
+  async function doImport() {
     if (!chosen.length) return;
-    importProducts(chosen);
-    setDone(chosen.length);
-    setRows([]); setCsv(""); setSheet(""); setShopify("");
+    setBusy(true);
+    setError("");
+    try {
+      await client.products.importBulk(chosen);
+      setDone(chosen.length);
+      setRows([]); setCsv(""); setSheet(""); setShopify("");
+      await onDone?.();
+    } catch (e) {
+      setError(e?.message || "Import impossible (endpoint non disponible ?).");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -354,6 +462,7 @@ function ImportModal({ open, onClose }) {
         )}
 
         {done > 0 && <div className="rounded-lg bg-jade-soft px-4 py-3 text-sm font-medium text-jade">{done} produit(s) importé(s) ✓</div>}
+        {error && <div className="rounded-lg bg-brick-soft px-4 py-3 text-sm font-medium text-brick">{error}</div>}
 
         {rows.length > 0 && (
           <div className="space-y-2">
@@ -384,7 +493,7 @@ function ImportModal({ open, onClose }) {
 
         <div className="flex justify-end gap-2 border-t border-mist pt-4">
           <button className="btn-ghost" onClick={onClose}>Fermer</button>
-          <button className="btn-primary" disabled={!chosen.length} onClick={doImport}>Importer {chosen.length || ""}</button>
+          <button className="btn-primary" disabled={!chosen.length || busy} onClick={doImport}>{busy ? "Import…" : `Importer ${chosen.length || ""}`}</button>
         </div>
       </div>
     </Modal>
@@ -392,11 +501,13 @@ function ImportModal({ open, onClose }) {
 }
 
 // Dynamic, attribute-based variants: define options → the matrix generates itself.
-function VariantsModal({ product, onClose }) {
+function VariantsModal({ product, onClose, onDone }) {
   const initial = product.options?.length ? product.options : optionsFromVariants(product.variants);
   const [options, setOptions] = useState(initial.map((o) => ({ name: o.name, values: [...o.values] })));
   const [valInput, setValInput] = useState({});
   const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   const usedNames = options.map((o) => o.name);
   const setOpt = (i, patch) => { setOptions((os) => os.map((o, j) => (j === i ? { ...o, ...patch } : o))); setSaved(false); };
@@ -413,7 +524,28 @@ function VariantsModal({ product, onClose }) {
   const removeValue = (i, val) => setOpt(i, { values: options[i].values.filter((x) => x !== val) });
 
   const preview = buildVariants(product.sku, options, product.variants, 1);
-  function save() { setProductOptions(product.id, options); setSaved(true); }
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      await client.products.setOptions(product.id, options);
+      setSaved(true);
+      await onDone?.();
+    } catch (e) {
+      setError(e?.message || "Enregistrement impossible (endpoint non disponible ?).");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveBarcode(variantId, value, el) {
+    try {
+      await client.products.updateVariant(variantId, { barcode: value });
+      if (el) { el.classList.add("border-jade"); setTimeout(() => el.classList.remove("border-jade"), 800); }
+    } catch (e) {
+      setError(e?.message || "Code-barres non enregistré.");
+    }
+  }
 
   return (
     <Modal open onClose={onClose} title={`Options & variantes — ${product.name}`} subtitle="Définissez les options ; les variantes se génèrent automatiquement (produit × options)." size="lg">
@@ -469,11 +601,34 @@ function VariantsModal({ product, onClose }) {
           </div>
         </div>
 
+        {/* Barcodes — one per persisted variant, for POS scanning */}
+        {(product.variants || []).length > 0 && (
+          <div className="rounded-lg border border-mist p-3">
+            <p className="mb-2 text-xs font-medium text-slate2/60">Codes-barres (scan POS) — enregistrez les variantes d&rsquo;abord, puis saisissez un code par variante</p>
+            <div className="max-h-48 space-y-1.5 overflow-y-auto">
+              {product.variants.map((v) => (
+                <div key={v.id} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-xs text-slate2/80">{v.name || "Par défaut"} <span className="font-mono text-slate2/40">{v.sku}</span></span>
+                  <input
+                    className="w-44 rounded-md border border-mist px-2 py-1 font-mono text-xs focus:border-jade focus:outline-none"
+                    defaultValue={v.barcode || ""}
+                    placeholder="Code-barres"
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } }}
+                    onBlur={(e) => saveBarcode(v.id, e.target.value.trim(), e.target)}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {error && <div className="rounded-lg bg-brick-soft px-4 py-3 text-sm font-medium text-brick">{error}</div>}
+
         <div className="flex items-center justify-between border-t border-mist pt-4">
           {saved ? <span className="text-xs font-medium text-jade">✓ Variantes enregistrées</span> : <span className="text-xs text-slate2/50">Le stock est suivi par variante générée.</span>}
           <div className="flex gap-2">
             <button className="btn-ghost" onClick={onClose}>Fermer</button>
-            <button className="btn-primary" onClick={save}>Enregistrer les variantes</button>
+            <button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Enregistrement…" : "Enregistrer les variantes"}</button>
           </div>
         </div>
       </div>

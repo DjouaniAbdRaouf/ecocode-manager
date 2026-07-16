@@ -3,6 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { client, isMock } from "@/lib/client";
+import { setSession } from "@/lib/session";
 import { WILAYAS } from "@/lib/mock";
 
 const BUSINESS = [
@@ -34,6 +35,7 @@ export default function RegisterPage() {
         wilaya_code: wilaya_code ? Number(wilaya_code) : null,
       });
       if (data?.access) localStorage.setItem("codos_token", data.access);
+      setSession({ role: data.role, shops: data.shops });
       router.push("/dashboard");
     } catch (err) {
       // In mock we still succeed; in live, surface the backend error (e.g. the

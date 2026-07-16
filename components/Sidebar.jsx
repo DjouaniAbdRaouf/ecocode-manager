@@ -2,11 +2,11 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { navForModules } from "@/lib/nav";
-import { useActiveStore } from "@/lib/store";
+import { useActiveShop } from "@/lib/session";
 
 export default function Sidebar() {
   const path = usePathname();
-  const NAV = navForModules(useActiveStore().modules);
+  const NAV = navForModules(useActiveShop()?.modules);
   return (
     <aside className="fixed inset-y-0 left-0 z-20 hidden w-60 flex-col bg-ink text-white md:flex">
       <div className="flex items-center gap-2.5 px-6 py-6">

@@ -1,14 +1,52 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import Topbar from "@/components/Topbar";
-import { useActiveStore, markNotificationRead, markAllNotificationsRead, dismissNotification } from "@/lib/store";
+import Loading from "@/components/Loading";
+import ErrorState from "@/components/ErrorState";
+import { client } from "@/lib/client";
 import { NOTIF_META } from "@/lib/notifications";
 
 export default function NotificationsPage() {
-  const { notifications = [] } = useActiveStore();
+  const [notifications, setNotifications] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [cat, setCat] = useState("all");
   const [unreadOnly, setUnreadOnly] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const res = await client.notifications.list();
+      setNotifications(res.results ?? res);
+    } catch (e) {
+      setLoadError(e?.message || "Impossible de charger les notifications.");
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => { load(); }, []);
+
+  async function markRead(id) {
+    setNotifications((ns) => ns.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    try { await client.notifications.read(id); } catch { /* optimistic */ }
+  }
+  async function markAll() {
+    setNotifications((ns) => ns.map((n) => ({ ...n, read: true })));
+    try { await client.notifications.readAll(); } catch { /* optimistic */ }
+  }
+  async function dismiss(id) {
+    setNotifications((ns) => ns.filter((n) => n.id !== id));
+    try { await client.notifications.dismiss(id); } catch { /* optimistic */ }
+  }
+
+  if (loading) {
+    return (<div><Topbar title="Notifications" /><main><Loading label="Chargement des notifications…" /></main></div>);
+  }
+  if (loadError) {
+    return (<div><Topbar title="Notifications" /><main><ErrorState title="Impossible de charger" message={loadError} onRetry={load} /></main></div>);
+  }
 
   let list = notifications;
   if (cat !== "all") list = list.filter((n) => n.category === cat);
@@ -22,7 +60,7 @@ export default function NotificationsPage() {
       <main className="mx-auto max-w-3xl space-y-4 p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-slate2/60">{unread} non lue(s) sur {notifications.length}</p>
-          {unread > 0 && <button onClick={() => markAllNotificationsRead()} className="btn-ghost">Tout marquer lu</button>}
+          {unread > 0 && <button onClick={markAll} className="btn-ghost">Tout marquer lu</button>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -51,12 +89,12 @@ export default function NotificationsPage() {
                     {!n.read && <span className="h-1.5 w-1.5 rounded-full bg-jade" />}
                   </div>
                   {n.body && <p className="mt-0.5 text-xs text-slate2/60">{n.body}</p>}
-                  <p className="mt-0.5 text-[11px] text-slate2/40">{NOTIF_META[n.category]?.label} · {n.at}</p>
+                  <p className="mt-0.5 text-[11px] text-slate2/40">{NOTIF_META[n.category]?.label} · {n.at?.slice(0, 16).replace("T", " ")}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  {n.href && <Link href={n.href} onClick={() => markNotificationRead(n.id)} className="text-xs font-medium text-jade hover:underline">Ouvrir</Link>}
-                  {!n.read && <button onClick={() => markNotificationRead(n.id)} className="text-xs text-slate2/50 hover:text-ink">Lu</button>}
-                  <button onClick={() => dismissNotification(n.id)} className="text-slate2/40 hover:text-brick" aria-label="Supprimer">
+                  {n.href && <Link href={n.href} onClick={() => markRead(n.id)} className="text-xs font-medium text-jade hover:underline">Ouvrir</Link>}
+                  {!n.read && <button onClick={() => markRead(n.id)} className="text-xs text-slate2/50 hover:text-ink">Lu</button>}
+                  <button onClick={() => dismiss(n.id)} className="text-slate2/40 hover:text-brick" aria-label="Supprimer">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4"><path d="M18 6L6 18M6 6l12 12" /></svg>
                   </button>
                 </div>

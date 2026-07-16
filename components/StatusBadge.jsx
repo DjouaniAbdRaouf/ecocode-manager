@@ -1,4 +1,4 @@
-import { STATUS } from "@/lib/mock";
+import { STATUS } from "@/lib/status";
 
 // Signature element: statuses that came from the IVR show the keypad digit
 // the customer pressed (1 = confirmée, 2 = annulée) as a small "key".

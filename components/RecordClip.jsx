@@ -16,6 +16,8 @@ export default function RecordClip({ product, existingUrl, onSave, onClose }) {
   const timerRef = useRef(null);
   // A brand-new blob URL we created here — revoke it if the user discards it.
   const createdUrlRef = useRef(null);
+  // The underlying audio Blob/File — the live API uploads this (multipart).
+  const blobRef = useRef(null);
 
   useEffect(() => {
     return () => {
@@ -39,6 +41,7 @@ export default function RecordClip({ product, existingUrl, onSave, onClose }) {
       rec.ondataavailable = (e) => e.data.size > 0 && chunksRef.current.push(e.data);
       rec.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
+        blobRef.current = blob;
         const newUrl = URL.createObjectURL(blob);
         createdUrlRef.current = newUrl;
         setUrl(newUrl);
@@ -78,6 +81,7 @@ export default function RecordClip({ product, existingUrl, onSave, onClose }) {
       return;
     }
     setError("");
+    blobRef.current = file;
     const fileUrl = URL.createObjectURL(file);
     createdUrlRef.current = fileUrl;
     setUrl(fileUrl);
@@ -88,7 +92,7 @@ export default function RecordClip({ product, existingUrl, onSave, onClose }) {
   // Keep whatever URL we hand back so cleanup doesn't revoke a saved clip.
   const save = () => {
     createdUrlRef.current = null;
-    onSave(url);
+    onSave(url, blobRef.current);
   };
 
   return (

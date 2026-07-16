@@ -1,14 +1,27 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useActiveStore, markNotificationRead, markAllNotificationsRead } from "@/lib/store";
+import { client } from "@/lib/client";
 import { NOTIF_META } from "@/lib/notifications";
 
 export default function NotificationBell() {
-  const { notifications = [] } = useActiveStore();
+  const [notifications, setNotifications] = useState([]);
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const unread = notifications.filter((n) => !n.read).length;
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await client.notifications.list();
+      setNotifications(res.results ?? res ?? []);
+    } catch {
+      // Endpoint not available yet (backend module pending) — show empty, never
+      // crash the shell, and never fall back to stale mock data.
+      setNotifications([]);
+    }
+  }, []);
+
+  useEffect(() => { refresh(); }, [refresh]);
 
   useEffect(() => {
     const onClick = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
@@ -16,12 +29,21 @@ export default function NotificationBell() {
     return () => document.removeEventListener("mousedown", onClick);
   }, []);
 
+  async function markAll() {
+    setNotifications((ns) => ns.map((n) => ({ ...n, read: true })));
+    try { await client.notifications.readAll(); } catch { /* optimistic */ }
+  }
+  async function markOne(id) {
+    setNotifications((ns) => ns.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    try { await client.notifications.read(id); } catch { /* optimistic */ }
+  }
+
   const recent = notifications.slice(0, 6);
 
   return (
     <div className="relative" ref={ref}>
       <button
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setOpen((o) => { if (!o) refresh(); return !o; })}
         aria-label="Notifications"
         className="relative rounded-lg p-2 text-slate2/70 hover:bg-mist hover:text-ink"
       >
@@ -40,7 +62,7 @@ export default function NotificationBell() {
           <div className="flex items-center justify-between border-b border-mist px-4 py-3">
             <p className="font-display text-sm font-semibold text-ink">Notifications</p>
             {unread > 0 && (
-              <button onClick={() => markAllNotificationsRead()} className="text-xs font-medium text-jade hover:underline">
+              <button onClick={markAll} className="text-xs font-medium text-jade hover:underline">
                 Tout marquer lu
               </button>
             )}
@@ -54,7 +76,7 @@ export default function NotificationBell() {
                 <li key={n.id}>
                   <Link
                     href={n.href || "#"}
-                    onClick={() => { markNotificationRead(n.id); setOpen(false); }}
+                    onClick={() => { markOne(n.id); setOpen(false); }}
                     className={`flex gap-3 px-4 py-3 hover:bg-paper ${n.read ? "" : "bg-jade-soft/30"}`}
                   >
                     <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg" style={{ backgroundColor: m.color + "1A", color: m.color }}>
