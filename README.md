@@ -1,4 +1,6 @@
-# CODOS — Seller Dashboard (Next.js)
+# MagonShift — Seller Dashboard (Next.js)
+
+> Repository: **magonshift-dashboard-front** · Live: <https://app.magonshift.com>
 
 Frontend for the COD Commerce OS seller dashboard. French UI, DZD amounts,
 brand carried from the proposal (ink teal + jade, keypad-chip statuses).
