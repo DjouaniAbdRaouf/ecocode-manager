@@ -45,7 +45,7 @@ export default function CodosSettings() {
 
   return (
     <main className="max-w-2xl space-y-6 p-6">
-      <p className="text-sm text-slate2/60">Réglages CODOS appliqués à toute la plateforme. Le client vendeur s'y conforme automatiquement.</p>
+      <p className="text-sm text-slate2/60">Réglages MagonShift appliqués à toute la plateforme. Le client vendeur s'y conforme automatiquement.</p>
 
       <section className="card space-y-4 p-5">
         <div className="flex items-center justify-between">

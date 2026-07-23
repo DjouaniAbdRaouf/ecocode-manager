@@ -6,7 +6,7 @@
 body { @apply bg-paper text-slate2 font-body antialiased; }
 
 /* Visible keyboard focus everywhere */
-:focus-visible { outline: 2px solid #2D9D78; outline-offset: 2px; border-radius: 4px; }
+:focus-visible { outline: 2px solid #213B5F; outline-offset: 2px; border-radius: 4px; }
 
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
@@ -23,6 +23,10 @@ body { @apply bg-paper text-slate2 font-body antialiased; }
 .btn-ghost {
   @apply inline-flex items-center justify-center gap-2 rounded-lg border border-mist bg-white
          px-4 py-2.5 text-sm font-medium text-slate2 hover:border-jade hover:text-ink;
+}
+.btn-danger {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brick px-4 py-2.5
+         text-sm font-medium text-white hover:bg-brick/90 disabled:opacity-60;
 }
 .card { @apply rounded-xl border border-mist bg-white shadow-card; }
 

@@ -1,12 +1,13 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { client, isMock } from "@/lib/client";
 import { setSession } from "@/lib/session";
 
 export default function LoginPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -20,7 +21,16 @@ export default function LoginPage() {
       const data = await client.auth.login(email, password);
       localStorage.setItem("codos_token", data.access);
       setSession({ role: data.role, shops: data.shops });
-      // Operators land in the CODOS panel; sellers in their shop dashboard.
+
+      // If the seller picked a paid plan on the website (?plan=pro), send them
+      // straight to the subscription page which auto-launches Chargily checkout.
+      const plan = searchParams.get("plan");
+      if (plan) {
+        router.push(`/subscription?checkout=${encodeURIComponent(plan)}`);
+        return;
+      }
+
+      // Operators land in the MagonShift panel; sellers in their shop dashboard.
       const isOperator = data.role === "operator_admin" || data.role === "operator_support";
       router.push(isOperator ? "/codos/overview" : "/dashboard");
     } catch (err) {

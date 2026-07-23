@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { client } from "@/lib/client";
 import { clearSession } from "@/lib/session";
+import Logo from "@/components/Logo";
 
 const NAV = [
   { href: "/codos/overview", label: "Vue d'ensemble", icon: "M3 13h8V3H3zM13 21h8V11h-8zM13 3v6h8V3zM3 21h8v-6H3z" },
@@ -28,9 +29,9 @@ export default function CodosLayout({ children }) {
     <div>
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-60 flex-col bg-[#0F3D3E] text-white md:flex">
         <div className="flex items-center gap-2.5 px-6 py-6">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-jade font-display text-lg font-bold">C</span>
+          <Logo />
           <div>
-            <p className="font-display text-lg font-semibold leading-none">CODOS</p>
+            <p className="font-display text-lg font-semibold leading-none">MagonShift</p>
             <p className="mt-0.5 text-[11px] text-white/50">Panneau opérateur</p>
           </div>
         </div>
@@ -55,7 +56,7 @@ export default function CodosLayout({ children }) {
       </aside>
       <div className="md:pl-60">
         <header className="sticky top-0 z-10 border-b border-mist bg-paper/90 px-6 py-4 backdrop-blur">
-          <h1 className="font-display text-lg font-semibold text-ink">Espace opérateur CODOS</h1>
+          <h1 className="font-display text-lg font-semibold text-ink">Espace opérateur MagonShift</h1>
         </header>
         {children}
       </div>

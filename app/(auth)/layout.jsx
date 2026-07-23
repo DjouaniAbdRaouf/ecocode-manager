@@ -1,11 +1,14 @@
+import { Suspense } from "react";
+import Logo from "@/components/Logo";
+
 export default function AuthLayout({ children }) {
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
       {/* Brand panel */}
       <div className="relative hidden flex-col justify-between overflow-hidden bg-ink p-10 text-white lg:flex">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-jade font-display text-lg font-bold">1</span>
-          <span className="font-display text-lg font-semibold">CODOS</span>
+          <Logo />
+          <span className="font-display text-lg font-semibold">MagonShift</span>
         </div>
         <div>
           <h2 className="max-w-md font-display text-4xl font-semibold leading-tight">
@@ -32,7 +35,11 @@ export default function AuthLayout({ children }) {
 
       {/* Form panel */}
       <div className="flex items-center justify-center p-6">
-        <div className="w-full max-w-sm">{children}</div>
+        {/* Suspense boundary is required for useSearchParams() in login/register
+            (Next.js 14 forces pages using it to be dynamic). */}
+        <div className="w-full max-w-sm">
+          <Suspense fallback={<div className="text-sm text-slate2/50">Chargement…</div>}>{children}</Suspense>
+        </div>
       </div>
     </div>
   );

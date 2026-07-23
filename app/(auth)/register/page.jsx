@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { client, isMock } from "@/lib/client";
 import { setSession } from "@/lib/session";
 import { WILAYAS } from "@/lib/mock";
@@ -14,6 +14,7 @@ const BUSINESS = [
 
 export default function RegisterPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [f, setF] = useState({
     full_name: "", email: "", phone: "", shop_name: "",
     wilaya_code: "", business_type: "cod", password: "", confirm: "",
@@ -36,7 +37,10 @@ export default function RegisterPage() {
       });
       if (data?.access) localStorage.setItem("codos_token", data.access);
       setSession({ role: data.role, shops: data.shops });
-      router.push("/dashboard");
+      // If the seller picked a paid plan on the website (?plan=pro), send them
+      // straight to the subscription page which auto-launches Chargily checkout.
+      const plan = searchParams.get("plan");
+      router.push(plan ? `/subscription?checkout=${encodeURIComponent(plan)}` : "/dashboard");
     } catch (err) {
       // In mock we still succeed; in live, surface the backend error (e.g. the
       // endpoint isn't implemented yet, or the email already exists).

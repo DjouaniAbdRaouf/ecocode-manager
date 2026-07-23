@@ -7,6 +7,8 @@ import { MODULE_CATALOG } from "@/lib/nav";
 import { NOTIF_META, NOTIF_CHANNELS } from "@/lib/notifications";
 import { client } from "@/lib/client";
 import { useActiveShop, setShops, setUser } from "@/lib/session";
+import { fmtDA } from "@/lib/format";
+import Link from "next/link";
 
 function Toggle({ on, onClick, label }) {
   return (
@@ -58,6 +60,11 @@ export default function SettingsPage() {
   const [profileErr, setProfileErr] = useState("");
   const [shopErr, setShopErr] = useState("");
 
+  // Subscription info for the "Abonnement" card.
+  const [subInfo, setSubInfo] = useState(null);
+  const [subCancelling, setSubCancelling] = useState(false);
+  const [subMsg, setSubMsg] = useState({ type: "", text: "" });
+
   // Carrier credentials (Yalidine, ZR Express, Maystro…)
   const [carrierCatalog, setCarrierCatalog] = useState([]);
   const [carrierAccounts, setCarrierAccounts] = useState([]);
@@ -72,13 +79,14 @@ export default function SettingsPage() {
     setLoading(true);
     setLoadError("");
     try {
-      const [me, shopsRes, wilayasRes, prefsRes, carriersRes, catalogRes] = await Promise.all([
+      const [me, shopsRes, wilayasRes, prefsRes, carriersRes, catalogRes, subRes] = await Promise.all([
         client.auth.me(),
         client.shops.list(),
         client.core.wilayas(),
         client.notifications.preferences(),
         client.shipping.carrierAccounts().catch(() => []),
         client.shipping.carrierCatalog().catch(() => ({ carriers: [] })),
+        client.billing.subscription().catch(() => null),
       ]);
       const list = shopsRes.results ?? shopsRes;
       setProfile(me);
@@ -88,6 +96,7 @@ export default function SettingsPage() {
       if (prefsRes) setNotif({ channels: prefsRes.channels || DEFAULT_NOTIF.channels, categories: prefsRes.categories || DEFAULT_NOTIF.categories });
       setCarrierAccounts(carriersRes?.results ?? carriersRes ?? []);
       setCarrierCatalog(catalogRes?.carriers ?? []);
+      setSubInfo(subRes && subRes.plan ? subRes : null);
     } catch (e) {
       setLoadError(e?.message || "Impossible de charger le profil.");
     } finally {
@@ -219,6 +228,22 @@ export default function SettingsPage() {
       setCarrierAccounts((a) => a.filter((x) => x.carrier_code !== carrier.code));
       setMsg(carrier.code, "ok", `${carrier.name} déconnecté.`);
     } catch { /* ignore */ } finally { setBusy(carrier.code, ""); }
+  }
+
+  async function cancelSubFromSettings() {
+    if (!confirm("Annuler l'abonnement ? Vous gardez l'accès jusqu'à la fin de la période payée.")) return;
+    setSubCancelling(true);
+    setSubMsg({ type: "", text: "" });
+    try {
+      await client.billing.cancel();
+      setSubMsg({ type: "ok", text: "Abonnement annulé — accès maintenu jusqu'à la fin de la période." });
+      const fresh = await client.billing.subscription().catch(() => null);
+      setSubInfo(fresh && fresh.plan ? fresh : null);
+    } catch (e) {
+      setSubMsg({ type: "err", text: e?.message || "Échec de l'annulation." });
+    } finally {
+      setSubCancelling(false);
+    }
   }
 
   if (loading) {
@@ -385,12 +410,52 @@ export default function SettingsPage() {
           ))}
         </section>
 
-        {/* Notification preferences (local — no backend module yet) */}
+        {/* Abonnement — current plan, renewal date, change / cancel. */}
         <section className="card space-y-4 p-5 lg:col-span-2">
-          <div>
-            <h2 className="font-display text-base font-semibold text-ink">Notifications</h2>
-            <p className="mt-0.5 text-xs text-slate2/60">Choisissez les canaux et les événements qui vous alertent.</p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-semibold text-ink">Abonnement</h2>
+              <p className="mt-0.5 text-xs text-slate2/60">Plan actuel, facturation et renouvellement.</p>
+            </div>
+            <Link href="/subscription" className="btn-ghost text-sm">Changer de plan →</Link>
           </div>
+
+          {subInfo ? (
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate2/50">Plan</p>
+                <p className="mt-1 font-display text-lg font-semibold text-ink">{subInfo.plan.name}</p>
+              </div>
+              <div>
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate2/50">Prix</p>
+                <p className="mt-1 text-sm text-ink">
+                  {Number(subInfo.plan.price_da_month) === 0 ? "Gratuit" : `${fmtDA(subInfo.plan.price_da_month)} / mois`}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate2/50">Renouvellement</p>
+                <p className="mt-1 text-sm text-ink">
+                  {subInfo.current_period_end ? String(subInfo.current_period_end).slice(0, 10) : "—"}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <p className="text-sm text-slate2/50">Aucun abonnement actif. <Link href="/subscription" className="text-jade hover:underline">Choisir un plan</Link></p>
+          )}
+
+          {subInfo?.status === "canceled" && (
+            <p className="text-xs text-brick">Annulé — accès jusqu&rsquo;à la fin de la période. Choisissez un plan pour vous réabonner.</p>
+          )}
+          {subMsg.text && (
+            <p className={`text-xs ${subMsg.type === "ok" ? "text-jade" : "text-brick"}`}>{subMsg.text}</p>
+          )}
+          {subInfo && subInfo.status !== "canceled" && subInfo.plan && Number(subInfo.plan.price_da_month) > 0 && (
+            <div className="border-t border-mist pt-4">
+              <button onClick={cancelSubFromSettings} disabled={subCancelling} className="btn-ghost text-sm text-brick">
+                {subCancelling ? "Annulation…" : "Annuler l&rsquo;abonnement"}
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Transporteurs — connect any supported courier */}

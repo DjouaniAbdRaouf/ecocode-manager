@@ -46,7 +46,7 @@ export default function ApiDocsPage() {
     <div style={{ minHeight: "100vh", background: "#fff" }}>
       <div style={{ background: "#0F3D3E", color: "#fff", padding: "14px 20px", display: "flex", alignItems: "center", gap: 10 }}>
         <span style={{ background: "#2D9D78", borderRadius: 8, width: 28, height: 28, display: "grid", placeItems: "center", fontWeight: 700 }}>1</span>
-        <strong>CODOS API — Swagger</strong>
+        <strong>MagonShift API — Swagger</strong>
         <span style={{ opacity: 0.6, fontSize: 13 }}>· /openapi.yaml · needs the Django server running to "Try it out"</span>
       </div>
       <div id="swagger" />

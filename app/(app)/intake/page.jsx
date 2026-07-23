@@ -7,6 +7,7 @@ import Loading from "@/components/Loading";
 import ErrorState from "@/components/ErrorState";
 import { client } from "@/lib/client";
 import { SOURCE_META, validateIntake, normalizePhone, resolveWilaya } from "@/lib/intake";
+import FormatGuide from "@/components/FormatGuide";
 
 function CopyBtn({ text }) {
   const [done, setDone] = useState(false);
@@ -40,7 +41,7 @@ export default function IntakePage() {
 
   // Add source flow
   const [addOpen, setAddOpen] = useState(false);
-  const [src, setSrc] = useState({ type: "hosted_form", name: "", gsheetId: "", pollInterval: 5 });
+  const [src, setSrc] = useState({ type: "hosted_form", name: "", gsheetUrl: "", pollInterval: 1 });
 
   async function loadAll() {
     setLoading(true);
@@ -67,7 +68,11 @@ export default function IntakePage() {
 
   function openFix(item) {
     setFixing(item);
-    setForm({ name: "", phone: "", product: "", price: "", wilaya: "", commune: "", address: "", carrier: carriers[0]?.name || "", ...item.fields });
+    // The backend stores the product under `product_name`, not `product`.
+    // Normalize the form shape so the fix payload sends the right key.
+    const fields = { ...item.fields };
+    if (fields.product_name && !fields.product) fields.product = fields.product_name;
+    setForm({ name: "", phone: "", product: "", price: "", wilaya: "", commune: "", address: "", carrier: carriers[0]?.name || "", ...fields });
     setFixErr("");
   }
 
@@ -76,7 +81,10 @@ export default function IntakePage() {
     setBusy(true);
     setFixErr("");
     try {
-      const res = await client.intake.fix(fixing.id, form);
+      // The form uses `product` for the input, but the backend pipeline reads
+      // `product_name`. Send both so the backend always finds the value.
+      const payload = { ...form, product_name: form.product_name || form.product || "" };
+      const res = await client.intake.fix(fixing.id, payload);
       if (res.outcome === "clean") { setFixing(null); setForm(null); await loadAll(); }
       else setFixErr(res.problem || "Certains champs sont encore invalides.");
     } catch (e2) {
@@ -91,12 +99,23 @@ export default function IntakePage() {
     if (!src.name.trim()) return;
     setBusy(true);
     try {
-      await client.intake.createSource({
-        type: src.type, name: src.name.trim(),
-        config: src.type === "gsheet" ? { gsheetId: src.gsheetId, pollInterval: Number(src.pollInterval) || 5 } : {},
-      });
+      // For gsheet sources, accept the FULL Google Sheets URL (more natural
+      // than asking for the raw ID). The backend's _extract_sheet_id handles it.
+      let cfg = {};
+      if (src.type === "gsheet") {
+        const ref = (src.gsheetUrl || "").trim();
+        if (!ref) { alert("Collez l'URL de votre Google Sheet."); setBusy(false); return; }
+        // Extract gid if present (#gid=5770974) so multi-tab sheets work
+        const gidMatch = ref.match(/[#&?]gid=(\d+)/);
+        cfg = {
+          gsheetId: ref,  // store the full URL — the task's _extract_sheet_id parses it
+          pollInterval: Number(src.pollInterval) || 1,
+          gid: gidMatch ? gidMatch[1] : "0",
+        };
+      }
+      await client.intake.createSource({ type: src.type, name: src.name.trim(), config: cfg });
       setAddOpen(false);
-      setSrc({ type: "hosted_form", name: "", gsheetId: "", pollInterval: 5 });
+      setSrc({ type: "hosted_form", name: "", gsheetUrl: "", pollInterval: 1 });
       setTab("sources");
       await loadAll();
     } catch (e2) {
@@ -105,6 +124,15 @@ export default function IntakePage() {
       setBusy(false);
     }
   }
+
+  // Format a last-poll ISO timestamp into a readable "il y a X min" string.
+  const fmtAgo = (iso) => {
+    if (!iso) return "jamais";
+    const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+    if (mins < 1) return "à l'instant";
+    if (mins < 60) return `il y a ${mins} min`;
+    return `il y a ${Math.floor(mins / 60)} h`;
+  };
 
   async function toggleSource(s) {
     try { await client.intake.updateSource(s.id, { is_active: !s.is_active }); await loadAll(); } catch (e) { alert(e?.message || "Erreur."); }
@@ -175,6 +203,20 @@ export default function IntakePage() {
                 <p className="mt-1 text-sm text-slate2/60">Toutes les commandes entrantes sont propres.</p>
               </div>
             )}
+            {review.length > 0 && (
+              <div className="flex items-center justify-between rounded-lg bg-amber-50 px-4 py-2.5">
+                <p className="text-sm text-slate2/70">{review.length} commande(s) à corriger — corrigez ou rejetez les doublons/test.</p>
+                <button
+                  onClick={async () => {
+                    if (!window.confirm(`Rejeter les ${review.length} commandes (test/doublons) ?`)) return;
+                    try { await client.intake.dismissAll(); await loadAll(); } catch (e) { alert(e?.message || "Erreur."); }
+                  }}
+                  className="rounded-md border border-brick/40 bg-white px-3 py-1.5 text-xs font-medium text-brick hover:bg-brick-soft"
+                >
+                  Tout rejeter
+                </button>
+              </div>
+            )}
             {review.map((item) => (
               <div key={item.id} className="card p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -185,10 +227,20 @@ export default function IntakePage() {
                     </span>
                     <p className="mt-2 text-xs text-slate2/50">{item.source} · reçu {item.receivedAt?.slice(0, 16).replace("T", " ")}</p>
                   </div>
-                  <button onClick={() => openFix(item)} className="btn-primary">Corriger</button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={async () => {
+                        try { await client.intake.dismiss(item.id); await loadAll(); } catch (e) { alert(e?.message || "Erreur."); }
+                      }}
+                      className="text-xs text-slate2/50 hover:text-brick"
+                    >
+                      Rejeter
+                    </button>
+                    <button onClick={() => openFix(item)} className="btn-primary">Corriger</button>
+                  </div>
                 </div>
                 <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-1.5 text-sm sm:grid-cols-4">
-                  {[["Client", item.fields?.name], ["Téléphone", item.fields?.phone], ["Produit", item.fields?.product], ["Wilaya", item.fields?.wilaya]].map(([k, v]) => (
+                  {[["Client", item.fields?.name], ["Téléphone", item.fields?.phone], ["Produit", item.fields?.product_name], ["Wilaya", item.fields?.wilaya]].map(([k, v]) => (
                     <div key={k}>
                       <dt className="text-[11px] uppercase tracking-wide text-slate2/50">{k}</dt>
                       <dd className="text-slate2/90">{v || <span className="text-brick">—</span>}</dd>
@@ -245,9 +297,25 @@ export default function IntakePage() {
                         <CopyBtn text={s.endpoint} />
                       </div>
                     ) : (
-                      <div className="flex flex-wrap gap-6 text-xs text-slate2/70">
-                        <span>Google Sheet&nbsp;: <code className="font-mono text-ink">{s.config?.gsheetId || "—"}</code></span>
-                        <span>Poll&nbsp;: chaque {s.config?.pollInterval || "—"} min</span>
+                      <div className="space-y-2 text-xs text-slate2/70">
+                        <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+                          <span>Google Sheet&nbsp;: <code className="max-w-[280px] truncate font-mono text-ink">{s.config?.gsheetId || "—"}</code></span>
+                          <span>Poll&nbsp;: chaque {s.config?.pollInterval || "—"} min</span>
+                        </div>
+                        {/* Sync status — last poll, new count, or error */}
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                          {s.config?.last_error ? (
+                            <span className="font-medium text-brick">⚠️ Erreur : {s.config.last_error}</span>
+                          ) : (
+                            <span className="text-slate2/60">Dernière synchro&nbsp;: {fmtAgo(s.config?.last_poll_at)}</span>
+                          )}
+                          {s.config?.last_poll_count > 0 && (
+                            <span className="font-medium text-jade">+{s.config.last_poll_count} commande(s)</span>
+                          )}
+                          {s.config?.total_rows_seen != null && (
+                            <span className="text-slate2/40">{s.config.total_rows_seen} ligne(s) lue(s)</span>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -348,15 +416,18 @@ export default function IntakePage() {
             <input className="input" value={src.name} onChange={(e) => setSrc((s) => ({ ...s, name: e.target.value }))} placeholder="Landing page produit" autoFocus />
           </div>
           {src.type === "gsheet" && (
-            <div className="grid grid-cols-[1fr_120px] gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate2/60">ID Google Sheet</label>
-                <input className="input" value={src.gsheetId} onChange={(e) => setSrc((s) => ({ ...s, gsheetId: e.target.value }))} placeholder="1A2b3C…" />
+            <div className="space-y-3">
+              <div className="grid grid-cols-[1fr_120px] gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate2/60">URL Google Sheet</label>
+                  <input className="input" value={src.gsheetUrl} onChange={(e) => setSrc((s) => ({ ...s, gsheetUrl: e.target.value }))} placeholder="https://docs.google.com/spreadsheets/d/…" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate2/60">Poll (min)</label>
+                  <input type="number" min="1" className="input" value={src.pollInterval} onChange={(e) => setSrc((s) => ({ ...s, pollInterval: e.target.value }))} />
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate2/60">Poll (min)</label>
-                <input type="number" min="1" className="input" value={src.pollInterval} onChange={(e) => setSrc((s) => ({ ...s, pollInterval: e.target.value }))} />
-              </div>
+              <FormatGuide kind="orders" />
             </div>
           )}
           <div className="flex justify-end gap-2 border-t border-mist pt-4">

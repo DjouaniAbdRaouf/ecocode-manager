@@ -1,19 +1,19 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { navForModules } from "@/lib/nav";
+import { navForShop } from "@/lib/nav";
 import { useActiveShop } from "@/lib/session";
+import Logo from "@/components/Logo";
 
 export default function Sidebar() {
   const path = usePathname();
-  const NAV = navForModules(useActiveShop()?.modules);
+  const NAV = navForShop(useActiveShop());
   return (
     <aside className="fixed inset-y-0 left-0 z-20 hidden w-60 flex-col bg-ink text-white md:flex">
       <div className="flex items-center gap-2.5 px-6 py-6">
-        {/* Keypad-key logo mark */}
-        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-jade font-display text-lg font-bold">1</span>
+        <Logo />
         <div>
-          <p className="font-display text-lg font-semibold leading-none">CODOS</p>
+          <p className="font-display text-lg font-semibold leading-none">MagonShift</p>
           <p className="mt-0.5 text-[11px] text-white/50">Espace vendeur</p>
         </div>
       </div>

@@ -24,7 +24,7 @@ export default function CodosOverview() {
 
   return (
     <main className="space-y-6 p-6">
-      <p className="text-sm text-slate2/60">Santé de la plateforme CODOS — boutiques, essais et revenu.</p>
+      <p className="text-sm text-slate2/60">Santé de la plateforme MagonShift — boutiques, essais et revenu.</p>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <StatCard label="Boutiques" value={m.total_shops} sub="au total" />
         <StatCard label="En essai" value={m.trial_shops} tone="amber" sub="période d'essai" />

@@ -3,11 +3,15 @@ import { useEffect, useState } from "react";
 import Topbar from "@/components/Topbar";
 import Modal from "@/components/Modal";
 import RecordClip from "@/components/RecordClip";
+import BarcodeLabelsModal from "@/components/BarcodeLabelsModal";
+import Pagination from "@/components/Pagination";
 import Loading from "@/components/Loading";
 import ErrorState from "@/components/ErrorState";
 import { client } from "@/lib/client";
 import { fmtDA } from "@/lib/format";
 import { VARIANT_PRESETS, optionsFromVariants, buildVariants } from "@/lib/inventory";
+import ImageUpload from "@/components/ImageUpload";
+import FormatGuide from "@/components/FormatGuide";
 
 const EMPTY = { name: "", sku: "", price: "", cost: "", stock: "", active: true, image: null };
 
@@ -18,12 +22,22 @@ const pActive = (p) => p.is_active ?? p.active ?? true;
 const pCost = (p) => p.cost_price ?? p.cost ?? 0;
 const pClip = (p) => p.hasCallClip ?? p.clip ?? false;
 
+const PAGE_SIZE = 20;
+
 export default function ProductsPage() {
   const [products, setProducts] = useState([]);
+  const [count, setCount] = useState(0);
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
+  const [selected, setSelected] = useState(() => new Set()); // product ids checked
+  const [deleting, setDeleting] = useState(false);
+  const [selectAllMode, setSelectAllMode] = useState(false); // "select all N products" across all pages
+
   const [variantsFor, setVariantsFor] = useState(null);
+  const [labelsFor, setLabelsFor] = useState(null);
   const [importOpen, setImportOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState(null); // product being edited, or null for new
@@ -36,15 +50,24 @@ export default function ProductsPage() {
     setLoading(true);
     setLoadError("");
     try {
-      const res = await client.products.list();
+      const res = await client.products.list({ page, search: q || undefined });
       setProducts(res.results ?? res);
+      setCount(res.count ?? (res.results ?? res).length);
     } catch (e) {
       setLoadError(e?.message || "Impossible de charger les produits.");
     } finally {
       setLoading(false);
     }
   }
-  useEffect(() => { load(); }, []);
+  // Refetch when the page or (debounced) search changes.
+  useEffect(() => {
+    const t = setTimeout(load, q ? 300 : 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, page]);
+  // A new search resets to page 1.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { setPage(1); }, [q]);
 
   function openNew() {
     setEditing(null);
@@ -57,14 +80,6 @@ export default function ProductsPage() {
     setForm({ name: p.name, sku: p.sku, price: p.price, cost: pCost(p), stock: pStock(p), active: pActive(p), image: p.image ?? null });
     setErr("");
     setFormOpen(true);
-  }
-
-  function onImage(e) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setForm((f) => ({ ...f, image: reader.result }));
-    reader.readAsDataURL(file);
   }
 
   // Surface a DRF error body ({ field: ["msg"] }) or a plain message.
@@ -87,8 +102,9 @@ export default function ProductsPage() {
       setErr("Ce SKU existe déjà — il doit être unique dans la boutique.");
       return;
     }
-    // Map form → backend field names (image is an ImageField needing multipart,
-    // so it's not sent here; it stays a local preview only).
+    // Map form → backend field names. image is a URLField: the ImageUpload
+    // component already POSTed the bytes to /uploads/ and gave us back the
+    // hosted URL, so we just persist that URL string here.
     const payload = {
       name: form.name.trim(),
       sku: form.sku.trim(),
@@ -96,6 +112,7 @@ export default function ProductsPage() {
       cost_price: Number(form.cost) || 0,
       stock_qty: Number(form.stock) || 0,
       is_active: form.active,
+      image: form.image || null,
     };
     setErr("");
     setSaving(true);
@@ -127,6 +144,66 @@ export default function ProductsPage() {
       await load();
     } catch (e) {
       setLoadError(apiMessage(e, "Impossible de supprimer le produit."));
+    }
+  }
+
+  // ---- Multi-select delete ----
+  const allOnPageSelected = products.length > 0 && products.every((p) => selected.has(p.id));
+  // "Select all N products" (Gmail-style) — when the whole current page is
+  // selected AND there are more pages, we offer to select everything. This is
+  // the only way to trigger the "Tout supprimer" button with paginated tables.
+  const canSelectAll = allOnPageSelected && count > products.length && !selectAllMode;
+  const totalSelected = selectAllMode ? count : selected.size;
+
+  function toggleSelect(id) {
+    setSelectAllMode(false); // any manual toggle exits "select all" mode
+    setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  }
+  function toggleSelectPage() {
+    setSelectAllMode(false);
+    setSelected((s) => {
+      const n = new Set(s);
+      if (allOnPageSelected) products.forEach((p) => n.delete(p.id));
+      else products.forEach((p) => n.add(p.id));
+      return n;
+    });
+  }
+  function selectAllEverywhere() {
+    setSelectAllMode(true);
+  }
+  function clearSelection() {
+    setSelectAllMode(false);
+    setSelected(new Set());
+  }
+
+  async function deleteSelected() {
+    if (!selected.size) return;
+    if (!window.confirm(`Supprimer ${selected.size} produit(s) sélectionné(s) ? Cette action est définitive.`)) return;
+    setDeleting(true);
+    try {
+      await client.products.bulkDelete({ ids: [...selected] });
+      const wipedWholePage = products.length > 0 && products.every((p) => selected.has(p.id));
+      setSelected(new Set());
+      if (wipedWholePage && page > 1) setPage((p) => p - 1); // reload via effect
+      else await load();
+    } catch (e) {
+      setLoadError(apiMessage(e, "Suppression impossible."));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function deleteAll() {
+    if (!window.confirm(`Supprimer TOUS les ${count} produits de la boutique ? Action définitive et irréversible.`)) return;
+    setDeleting(true);
+    try {
+      await client.products.bulkDelete({ all: true });
+      setSelected(new Set());
+      if (page !== 1) setPage(1); else await load();
+    } catch (e) {
+      setLoadError(apiMessage(e, "Suppression impossible."));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -168,21 +245,67 @@ export default function ProductsPage() {
     <div>
       <Topbar title="Produits" />
       <main className="space-y-4 p-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-slate2/60">
-            {products.length} produits · les clips audio alimentent l&rsquo;appel de confirmation.
+            {count} produit{count > 1 ? "s" : ""} · les clips audio alimentent l&rsquo;appel de confirmation.
           </p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <input className="input w-56" placeholder="Rechercher (nom, SKU)…" value={q} onChange={(e) => setQ(e.target.value)} />
             <button className="btn-ghost" onClick={() => setImportOpen(true)}>Importer</button>
             <button className="btn-primary" onClick={openNew}>+ Nouveau produit</button>
           </div>
         </div>
 
+        {/* Gmail-style "select all N products" prompt — appears when the whole
+            current page is selected and there are more pages. Clicking it enters
+            "select all" mode, which reveals the "Tout supprimer" button. */}
+        {canSelectAll && (
+          <div className="flex items-center justify-between rounded-lg bg-jade-soft/60 px-4 py-2">
+            <span className="text-sm text-slate2/70">
+              Tous les {products.length} produits de cette page sont sélectionnés.
+            </span>
+            <button onClick={selectAllEverywhere} className="text-sm font-medium text-jade hover:underline">
+              Sélectionner les {count} produits
+            </button>
+          </div>
+        )}
+
+        {/* Bulk actions bar — only visible when products are selected */}
+        {totalSelected > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-mist bg-paper px-4 py-2.5">
+            <span className="text-sm text-slate2/70">
+              {selectAllMode
+                ? `Tous les ${count} produits sélectionnés`
+                : `${selected.size} produit(s) sélectionné(s)`}
+            </span>
+            <div className="flex items-center gap-2">
+              <button className="text-xs font-medium text-slate2/60 hover:text-ink" onClick={clearSelection}>Effacer</button>
+              {!selectAllMode && (
+                <button className="rounded-lg bg-brick px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+                  onClick={deleteSelected} disabled={deleting}>
+                  {deleting ? "Suppression…" : `Supprimer (${selected.size})`}
+                </button>
+              )}
+              {/* "Delete ALL" only appears in select-all mode (everything selected) */}
+              {selectAllMode && (
+                <button className="rounded-lg border border-brick/40 px-3 py-1.5 text-sm font-medium text-brick hover:bg-brick-soft disabled:opacity-50"
+                  onClick={deleteAll} disabled={deleting}>
+                  {deleting ? "Suppression…" : `Tout supprimer (${count})`}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="card overflow-x-auto">
           <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="border-b border-mist text-left text-xs uppercase tracking-wide text-slate2/50">
-                <th className="px-5 py-3 font-medium">Produit</th>
+                <th className="px-4 py-3">
+                  <input type="checkbox" className="h-4 w-4 accent-jade" checked={allOnPageSelected}
+                    onChange={toggleSelectPage} title="Tout sélectionner sur cette page" />
+                </th>
+                <th className="px-2 py-3 font-medium">Produit</th>
                 <th className="px-3 py-3 font-medium">SKU</th>
                 <th className="px-3 py-3 font-medium">Prix</th>
                 <th className="px-3 py-3 font-medium">Stock</th>
@@ -193,8 +316,11 @@ export default function ProductsPage() {
             </thead>
             <tbody>
               {products.map((p) => (
-                <tr key={p.id} className="border-b border-mist/60 last:border-0 hover:bg-paper">
-                  <td className="px-5 py-3.5">
+                <tr key={p.id} className={`border-b border-mist/60 last:border-0 hover:bg-paper ${selected.has(p.id) ? "bg-jade-soft/40" : ""}`}>
+                  <td className="px-4 py-3.5">
+                    <input type="checkbox" className="h-4 w-4 accent-jade" checked={selected.has(p.id)} onChange={() => toggleSelect(p.id)} />
+                  </td>
+                  <td className="px-2 py-3.5">
                     <div className="flex items-center gap-3">
                       {p.image ? (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -243,6 +369,9 @@ export default function ProductsPage() {
                       <button onClick={() => setVariantsFor(p)} className="text-xs text-slate2/60 hover:text-ink">
                         Variantes{(p.variants?.length || 0) > 1 ? ` (${p.variants.length})` : ""}
                       </button>
+                      <button onClick={() => setLabelsFor(p)} className="text-xs text-slate2/60 hover:text-ink" title="Imprimer les codes-barres">
+                        Étiquettes
+                      </button>
                       <button onClick={() => openEdit(p)} className="text-xs text-slate2/60 hover:text-ink">
                         Modifier
                       </button>
@@ -255,14 +384,15 @@ export default function ProductsPage() {
               ))}
               {products.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-5 py-12 text-center text-sm text-slate2/50">
-                    Aucun produit pour le moment. Ajoutez votre premier produit ou importez un catalogue.
+                  <td colSpan={8} className="px-5 py-12 text-center text-sm text-slate2/50">
+                    {q ? "Aucun produit ne correspond à cette recherche." : "Aucun produit pour le moment. Ajoutez votre premier produit ou importez un catalogue."}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
+        <Pagination page={page} count={count} pageSize={PAGE_SIZE} onPage={setPage} />
       </main>
 
       {/* Variants (inventory module) */}
@@ -272,6 +402,15 @@ export default function ProductsPage() {
           product={products.find((p) => p.id === variantsFor.id)}
           onDone={load}
           onClose={() => setVariantsFor(null)}
+        />
+      )}
+
+      {/* Barcode labels — print scannable stickers per variant */}
+      {labelsFor && (
+        <BarcodeLabelsModal
+          key={`labels-${labelsFor.id}`}
+          product={products.find((p) => p.id === labelsFor.id)}
+          onClose={() => setLabelsFor(null)}
         />
       )}
 
@@ -290,25 +429,14 @@ export default function ProductsPage() {
             <label className="mb-1 block text-xs font-medium text-slate2/60">Nom du produit</label>
             <input className="input" value={form.name} onChange={set("name")} placeholder="T-shirt Nike vert" autoFocus />
           </div>
-          {/* Optional product image (local preview — persistence needs a multipart upload endpoint) */}
-          <div className="flex items-center gap-3">
-            {form.image ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={form.image} alt="" className="h-16 w-16 rounded-lg border border-mist object-cover" />
-            ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-lg border border-dashed border-mist text-slate2/40">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-6 w-6"><path d="M3 5h18v14H3zM3 15l5-5 4 4 3-3 6 6" /></svg>
-              </div>
-            )}
-            <div>
-              <label className="btn-ghost cursor-pointer text-xs">
-                {form.image ? "Changer l'image" : "Ajouter une image"}
-                <input type="file" accept="image/*" className="hidden" onChange={onImage} />
-              </label>
-              {form.image && <button type="button" onClick={() => setForm((f) => ({ ...f, image: null }))} className="ml-2 text-xs text-slate2/50 hover:text-brick">Retirer</button>}
-              <p className="mt-1 text-[11px] text-slate2/50">Optionnel · JPG/PNG</p>
-            </div>
-          </div>
+          {/* Optional product image — uploaded to B2 via /uploads/, URL persisted on the product */}
+          <ImageUpload
+            label="Image du produit"
+            folder="products"
+            value={form.image || ""}
+            onChange={(url) => setForm((f) => ({ ...f, image: url || null }))}
+            hint="Optionnel · JPG, PNG ou WebP — max 5MB"
+          />
           <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate2/60">SKU</label>
@@ -398,6 +526,7 @@ function ImportModal({ open, onClose, onDone }) {
   const [picked, setPicked] = useState({});  // index -> bool
   const [done, setDone] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [fetching, setFetching] = useState(false);
   const [error, setError] = useState("");
 
   function preview(list) {
@@ -408,13 +537,38 @@ function ImportModal({ open, onClose, onDone }) {
   }
   const chosen = rows.filter((_, i) => picked[i]);
 
+  // Fetch a real published Google Sheet via the backend's fetch-sheet endpoint.
+  // The backend downloads the CSV export and parses it (handles French/English
+  // headers + headerless positional sheets), returning normalized rows.
+  async function fetchSheet() {
+    if (!sheet.trim()) return;
+    setFetching(true);
+    setError("");
+    try {
+      const res = await client.products.fetchSheet(sheet.trim());
+      preview(res.rows || []);
+    } catch (e) {
+      const body = e?.body;
+      const msg = body && typeof body === "object" ? (body.detail || Object.values(body)[0]?.[0]) : null;
+      setError(msg || e?.message || "Feuille inaccessible.");
+    } finally {
+      setFetching(false);
+    }
+  }
+
+  const [skipped, setSkipped] = useState(0);
+
   async function doImport() {
     if (!chosen.length) return;
     setBusy(true);
     setError("");
     try {
-      await client.products.importBulk(chosen);
-      setDone(chosen.length);
+      // The backend returns the *real* counts: rows whose SKU already exists in
+      // the shop are skipped (not re-created), so report those too rather than
+      // assuming everything selected was imported.
+      const res = await client.products.importBulk(chosen);
+      setDone(res?.imported ?? chosen.length);
+      setSkipped(res?.skipped ?? 0);
       setRows([]); setCsv(""); setSheet(""); setShopify("");
       await onDone?.();
     } catch (e) {
@@ -435,20 +589,24 @@ function ImportModal({ open, onClose, onDone }) {
         </div>
 
         {src === "csv" && (
-          <div>
+          <div className="space-y-2">
             <label className="mb-1 block text-xs font-medium text-slate2/60">Une ligne par produit : <code>nom, sku, prix, coût, stock</code></label>
             <textarea rows={5} className="input font-mono text-xs" value={csv} onChange={(e) => setCsv(e.target.value)}
               placeholder={"T-shirt blanc, TSH-W, 2500, 1200, 30\nMug logo, MUG-01, 900, 400, 100"} />
             <button className="btn-ghost mt-2" onClick={() => preview(parseCsv(csv))} disabled={!csv.trim()}>Prévisualiser</button>
+            <FormatGuide kind="products" />
           </div>
         )}
         {src === "sheet" && (
-          <div className="flex items-end gap-2">
-            <div className="flex-1">
-              <label className="mb-1 block text-xs font-medium text-slate2/60">Lien / ID Google Sheet</label>
-              <input className="input" value={sheet} onChange={(e) => setSheet(e.target.value)} placeholder="https://docs.google.com/…" />
+          <div className="space-y-2">
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <label className="mb-1 block text-xs font-medium text-slate2/60">Lien / ID Google Sheet</label>
+                <input className="input" value={sheet} onChange={(e) => setSheet(e.target.value)} placeholder="https://docs.google.com/…" />
+              </div>
+              <button className="btn-ghost" onClick={fetchSheet} disabled={!sheet.trim() || fetching}>{fetching ? "Lecture…" : "Récupérer"}</button>
             </div>
-            <button className="btn-ghost" onClick={() => preview(SAMPLE_SHEET)} disabled={!sheet.trim()}>Récupérer</button>
+            <FormatGuide kind="products" />
           </div>
         )}
         {src === "shopify" && (
@@ -461,7 +619,12 @@ function ImportModal({ open, onClose, onDone }) {
           </div>
         )}
 
-        {done > 0 && <div className="rounded-lg bg-jade-soft px-4 py-3 text-sm font-medium text-jade">{done} produit(s) importé(s) ✓</div>}
+        {done > 0 && (
+          <div className="rounded-lg bg-jade-soft px-4 py-3 text-sm font-medium text-jade">
+            {done} produit(s) importé(s) ✓
+            {skipped > 0 && <span className="ml-1 font-normal text-slate2/60">· {skipped} ignoré(s) (SKU déjà existant)</span>}
+          </div>
+        )}
         {error && <div className="rounded-lg bg-brick-soft px-4 py-3 text-sm font-medium text-brick">{error}</div>}
 
         {rows.length > 0 && (
